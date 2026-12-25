@@ -1,5 +1,13 @@
 # Notes
 
+## Status, 2026-12-25
+
+All 1,267 functions of the game (879,916 bytes, 50 files) are in `src/` and match, constants included. `rules` has no [match] finding and 66 advisory ones: 35 of names that the debug info doesn't have, or has and we don't (R7), 12 of
+inline assembly (R18), 10 of R17 (5 for `MESSAGE()`, one for `DEBUG_ONLY()`, one `volatile`, and three values that the original assigns to themselves, too), 8 of prototypes (R25) and one of a function's file (R15).
+
+Mistakes planted in the finished `src/` (`mutate -s src -n 1 -r 1225`): 1,094 tried, 866 noticed, 223 didn't compile, 5 not noticed. Each of the 5 was read. Four are no holes: `while (2)` for `while (1)`, a change inside a `sizeof` that
+keeps the type, exchanged labels with the same statements, and a local buffer one byte longer on the same stack. The fifth is a test in front of a removed message, which the comparison can't see ("The trace of the removed messages").
+
 ## What the machine drafts reach
 
 Drafts of the 47 unoptimised files as `tools/draft.c` writes them, compared with the retail game (2026-12-24). They were the starting point of `src/`.
@@ -22,13 +30,13 @@ Drafts of the 47 unoptimised files as `tools/draft.c` writes them, compared with
 
 `render.c` (86 functions), `rendfunc.c` (38) and `file.c` (16) have no frame pointer: 140 functions, 54,556 bytes, 6.2% of the code. All the others have one. They were built with **another compiler than the
 other 47 files: 2.9-990721, of July 1999, as it is**, with `-O2 -g -G0 -fno-common` and the same assembler. The setting is "optcc" in
-`config/toolchain.json`; none of the workarounds for 2.9-991111 touches it, and the build stops when it is missing. The evidence, measured with the same finished source:
+`config/toolchain.json`; none of the workarounds for 2.9-991111 touches it, and the build stops when it is missing. The evidence, measured with the finished source on 2026-12-25:
 
 | Compiler and flags | file.c | rendfunc.c | render.c | of 140 |
 |---|---|---|---|---|
-| **2.9-990721 `-O2`** | 12 | 38 | 83 | **133** |
-| 2.9-990721 `-O3` | 12 | 36 | 71 | 119 |
-| 2.9-991111 `-O2`, with `"ints": "call"` | 10 | 15 | 55 | 80 |
+| **2.9-990721 `-O2`** | **16** | **38** | **86** | **140** |
+| 2.9-990721 `-O3` | 11 | 36 | 73 | 120 |
+| 2.9-991111 `-O2`, with `"ints": "call"` | 12 | 15 | 55 | 82 |
 
 - It explains three differences at once that had no answer with 2.9-991111: the original calls `fptosi`, keeps copies of values in registers (`move s2,v1` in the wave forms of rendfunc.c), and has no `nop` in
   its 17 short loops. 990721 has no step for that: `mips_r5900_lengthen_loops` isn't in the symbol table of its cc1.
@@ -74,35 +82,76 @@ The same drafts with every release of the 2.9 family and SN's compilers. `+` and
 - **`_gp`** is a local symbol.
 - **Narrow parameters behind the eighth** are recorded twice: as the int that arrives, and with their own type. The headers have their own type (DrawRectCol).
 - **In the optimised files** they are recorded only once, as `int` (FeedBackRect, `NARROW` in tools/extract.py). Locals have their registers there, which `show.py` doesn't print. A local that
-  the compiler got rid of has no record at all. So a few locals have names of ours (`frame`, `nr`, `size`, `w`, `h`, `i`): our compiler leaves them out of its debug info, too.
+  the compiler got rid of has no record at all. So a few locals have names of ours (`frame`, `nr`, `size`, `w`, `h`, `i`, `ret`, `cached`): our compiler leaves
+  them out of its debug info, too. `cache_nr` in FileCDSector is recorded in the demo.
 - **`TZOOM`** is two types, in notepara.c and in sampedit.c.
 
 ## Sibling releases
 
 - **Europe** (SLES-50182, 2001-05-01, nine days earlier): the same functions and one more, SaveProgress in options.c. 1,236 have the same size. The others are mostly in memcard.c, mediapl.c, main.c and menutest.c.
-- **Europe, demo** (Official PlayStation 2 Magazine 22): not compared.
+- **Europe, demo** (Official PlayStation 2 Magazine 22): an executable of its own, with many messages for the developers still in. All its functions match, too; that project isn't public.
 - **Hard Hitter Tennis:** its movie player comes from the same Sony samples. 63 functions of this game have a namesake there: all of vibuf.c, vobuf.c and strfile.c, and part of videodec.c, audiodec.c, readbuf.c and movie.c.
 
+## Two forms that only the bytes show
+
+Both are in this release and in the European one, and only the bytes show them. `rules` keeps them to their places; another place needs a new decision.
+
+**1. An empty loop in Kalidescope (render.c).** With `do { } while (0);` in front of the packet's first call, all 309 instructions match; without it 9 differ. In the European release it was tried at all 92 places between two statements, and only
+this one matches. `while (0) { }` gives the same, a loop around the packet doesn't. It is probably what is left of a macro that did something in the studio's own builds. Music 3000 has such a macro, too. Here it is `DEBUG_ONLY()` of
+`include/library.h`, which is our name.
+
+**2. `MESSAGE(...)` in file.c, for messages that the release doesn't have.** It stands in the 18 places where the demo prints one, and assigns a global variable to itself: `(message_off = message_off)`. That gives no instruction. With it
+all 16 functions of the file match, without it four of them don't. Both names are ours; the texts are the demo's. It replaces `message_gone()`, an empty inline function that stood in FileReadAlloc before. The next
+section has the evidence, and what isn't known.
+
+## The trace of the removed messages
+
+The demo of this game has the same file.c with 18 calls of printf that this release lacks. It matches in full, and apart from comments its source differs from ours only in these 18 lines. [Music 3000](https://github.com/lemiur/music-3000-europe-decomp),
+a later game of the studio, prints the same 18 texts. None of them is in this release's executable. But the original shows that something stood in their places until the compiler had given out the registers:
+
+| Function | Messages in the demo | Instructions that differ with nothing in their place |
+|---|---|---|
+| FileSystemInit | 11: the kind of disc | 30 of 83 |
+| FileGetFreeFile | 1: "no free handles" | none |
+| FileOpen | 2: "opening file", "sceCdSearchFile cmd fail" | 6 of 35 |
+| FileCDSector | 2: "SHOULD NEVER GET HERE", "cache nr" | 26 of 198 |
+| FileReadAlloc | 2: "failed to open file", "failed to read from file" | 11 of 38 |
+
+Instructions that differ with each form in all 18 places:
+
+| In the place of the message | FileSystemInit | FileOpen | FileCDSector | FileReadAlloc |
+|---|---|---|---|---|
+| nothing; `if (0) printf(...)`; a global variable that is only read | 30 | 6 | 26 | 11 |
+| an empty inline function | 30 | 6 | 26 | **0** |
+| a call the compiler may drop, `__attribute__((const))` | 11 | 6 | 26 | **0** |
+| `__asm__("")`, as in [Funkmaster Flex](https://github.com/lemiur/funkmaster-flex-usa-decomp) | 52 | 12 | 29 | 2 |
+| `do { } while (0)` | 30 | 10 | 31 | 17 |
+| `age_count` assigned to itself | **0** | **0** | 26 | **0** |
+| `file_count` assigned to itself | **0** | 6 | **0** | **0** |
+| a global `float` that nothing else uses, assigned to itself | 11 | **0** | **0** | **0** |
+| **a global or static `int`, or a global `char` or pointer, that nothing else uses, assigned to itself** | **0** | **0** | **0** | **0** |
+
+The line records of the original agree with it. In FileGetFreeFile, FileOpen, FileCDSector and FileReadAlloc ours stand at the same instructions and in the same order. In FileSystemInit ours has one more, for the brace in front of the
+`else`: the original wrote that `if` without braces. It also has 15 lines from the `switch` to the next statement (146 to 161), enough for eleven cases of one line each. An empty inline function would leave records of its own: 20 in
+FileReadAlloc, where the original has 16.
+
+**What isn't known:**
+
+- **What stood there.** The bytes show the trace, not the statement. Another one with the same trace is possible.
+- **Which variable it was.** Not `age_count` or `file_count`, and not a `float`. The debug info doesn't name one, and `message_off` is only declared.
+- **Whether all 18 were there.** Taken out one at a time, only 6 are missed: "PlayStation2 DVD", both of FileOpen, both of FileCDSector, and "failed to read from file". The other 12 rest on the demo. The DVD case alone isn't enough for
+  FileSystemInit, though: then 24 instructions differ.
+- **The texts, and some of the tests in front of them.** `!=` for `==` in FileOpen's `if (ret == 0)`, or `<` for `<=` in FileReadAlloc's `if (ret <= 0)`, gives the same code. Both are written as in the demo.
+
+## The last two functions of render.c
+
+Both match since 2026-12-25 with ordinary statements, the same in the European release:
+
+- **draw_video_menu:** case 7 sets `pulse_on` for the second slider as it does for the first, with `else { pulse_on = 0; }`. With `pulse_on = 0;` in front of the `if`, 104 of 1,036 instructions differ, most of them far away: a copy of an
+  address is missing in case 6, and two registers are exchanged. The original has a line record for the jump over this `else` (line 2928).
+- **render_init:** the last call is `UpdateLoadingScreen(baseperc + 60)`, like those before it. With a plain `60`, 2 of 252 instructions stand in the other order.
+
 ## Open
-
-**5 functions**, all written, in `notes/open/`. Each file says at its top what differs and what was tried.
-
-| Function | File | Instructions that differ | |
-|---|---|---|---|
-| render_init | render.c | 2 of 252 | two instructions in the other order |
-| FileOpen | file.c | 6 of 35 | an address is computed earlier |
-| FileSystemInit | file.c | 30 of 83 | a `switch` with ten cases and nothing left under them |
-| FileCDSector | file.c | 57 of 198 | `buffer` and `readbuf` share a register |
-| draw_video_menu | render.c | 104 of 1036 | one missing copy of an address, which swaps two registers |
-
-FileSystemInit stays open on purpose: its comparisons come back only with a statement under each case that does nothing, and nothing shows what stood there.
-
-**Two forms that only the bytes show**, each for one place, here and in the European release, where they were found:
-
-- `DEBUG_ONLY()` in Kalidescope (render.c), an empty loop in front of the packet's first call. Without it 9 of 309 instructions differ: the compiler works out a sum that the original adds when it runs. In the European release it was
-  tried at all 92 places between two statements, and only this one matches. It is probably what is left of a debug macro; Music 3000, the studio's later game, has such a macro, too. The name is ours.
-- `message_gone()` in FileReadAlloc (file.c), an empty inline function under the test of FileRead's result. Without it 11 of 38 instructions differ, two registers swapped. Music 3000 prints "failed to read from file %s\n" there. What
-  the original had isn't known.
 
 **Judgements that could be wrong**
 
@@ -110,7 +159,6 @@ FileSystemInit stays open on purpose: its comparisons come back only with a stat
 - `OLD_STYLE` in `tools/extract.py`: five functions have a declaration with empty brackets, because a call passes something else than the definition takes. Each has its call as evidence.
 - `NARROW` in `tools/extract.py`: FeedBackRect takes r, g and b as `unsigned char`; the debug info has `int`. With `int` it doesn't match, with 990721 either.
 - `ALIGNED` and "aligned" in `config/game.json`: the sceVu0 types are aligned to 16 bytes and sceMcTblGetDir to 64, as in Sony's headers. Without the first, 18 functions are lost.
-- In loadsave.c the offset of a volume track is read as a 32-bit field (marked `guess:`).
 - An expression that repeats six times in demomode.c, `x / 16 * 10 + x % 16` for the clock's digits, is Sony's macro `btoi`. It could go to `library.h`.
 
 ## Not checked

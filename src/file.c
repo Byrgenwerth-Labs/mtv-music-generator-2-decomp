@@ -73,6 +73,82 @@ int memcpy32(void *ptr, void *src, int count)
 
 /*
 ================
+FileSystemInit
+
+Starts the disc library for the kind of disc in the drive, and empties the list of files and the cache
+================
+*/
+int FileSystemInit(void)
+{
+    int disk_type;
+    int i;
+
+    sceCdInit(0);
+
+    disk_type = sceCdGetDiskType();
+    switch (disk_type) {
+    case 0xFF:
+        MESSAGE("Disk Type= IllgalMedia\n");
+        break;
+    case 0x14:
+        MESSAGE("Disk Type= PlayStation2 DVD\n");
+        break;
+    case 0x12:
+        MESSAGE("Disk Type= PlayStation2 CD\n");
+        break;
+    case 0x13:
+        MESSAGE("Disk Type= PlayStation2 CD with CDDA\n");
+        break;
+    case 0x10:
+        MESSAGE("Disk Type= PlayStation CD\n");
+        break;
+    case 0x11:
+        MESSAGE("Disk Type= PlayStation CD with CDDA\n");
+        break;
+    case 0xFE:
+        MESSAGE("Disk Type= DVD video\n");
+        break;
+    case 0xFD:
+        MESSAGE("Disk Type= CD-DA\n");
+        break;
+    case 0x01:
+        MESSAGE("Working\n");
+        break;
+    case 0x00:
+        MESSAGE("Disk Type= No Disc\n");
+        break;
+    default:
+        MESSAGE("Disk Type= OTHER DISK\n");
+        break;
+    }
+
+    if (disk_type == 0x14) {
+        sceCdMmode(2);
+    } else {
+        sceCdMmode(1);
+    }
+    sceCdInitEeCB(0, cb_stack, sizeof(cb_stack));
+    sceFsReset();
+    sceCdCallback(test_callback);
+    sceCdDiskReady(0);
+
+    cdmode.trycount = 0;
+    cdmode.spindlctrl = 1;
+    cdmode.datapattern = 0;
+
+    for (i = 0; i < 10; i++) {
+        fp[i].inuse = 0;
+    }
+
+    for (i = 0; i < 60; i++) {
+        cdbuffer[i].age = 0;
+        cdbuffer[i].sector_nr = -1;
+    }
+    return 0;
+}
+
+/*
+================
 FileGetFreeFile
 
 Takes a free entry of the list of files. Returns its number, or -1
@@ -89,7 +165,36 @@ int FileGetFreeFile(void)
             return i;
         }
     }
+    MESSAGE("CDERROR in FILE.C no free handles\n");
     return -1;
+}
+
+/*
+================
+FileOpen
+
+Looks a file up on the disc and returns its number, even if it isn't there.
+BUG: when all ten entries are in use the number is -1, and what is found is written in front of the list
+================
+*/
+int FileOpen(char *name)
+{
+    char s[256];
+    int ret;    // our name
+
+    memset(s, 0, sizeof(s));
+    sprintf(s, "\\%s;1", name);
+    MESSAGE("opening file %s\n", name);
+    sceCdDiskReady(0);
+    sceCdSync(0);
+
+    file_count = FileGetFreeFile();
+
+    ret = sceCdSearchFile(&fp[file_count].fp, s);
+    if (ret == 0) {
+        MESSAGE("sceCdSearchFile cmd fail:%d\n", ret);
+    }
+    return file_count;
 }
 
 /*
@@ -158,6 +263,87 @@ int FileGetCachedSector(int sector, char *buffer)
         }
     }
     return 0;
+}
+
+/*
+================
+FileCDSector
+
+Reads sectors, from the cache where all of them are there. From the disc, less than 31 are read as a block of 30 that
+stays in the cache
+================
+*/
+void FileCDSector(int sector, int nr_to_read, u_int *buffer)
+{
+    int i;
+    int o;
+    char *readbuf;
+    int tc;
+
+    readbuf = (char *) buffer;
+
+    tc = 0;
+    if (nr_to_read < 60) {
+        for (i = sector; i < sector + nr_to_read; i++) {
+            for (o = 0; o < 60; o++) {
+                if (cdbuffer[o].sector_nr == i) {
+                    tc++;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (tc < nr_to_read) {
+        int cache_nr;    // recorded only in the demo
+
+        if (nr_to_read > 30) {
+            sceCdRead(sector, nr_to_read, readbuf, &cdmode);
+            sceCdSync(0);
+
+            for (i = sector, o = 0; i < sector + nr_to_read; i++, o++) {
+                readbuf = (char *) buffer + o * 2048;
+                cache_nr = FileGetOldestBuffer();
+                age_count++;
+                cdbuffer[cache_nr].age = age_count;
+                cdbuffer[cache_nr].sector_nr = i;
+                memcpy128(cdbuffer[cache_nr].data, readbuf, 2048);
+            }
+        } else {
+            sceCdRead(sector, 30, read_ahead, &cdmode);
+            sceCdSync(0);
+
+            memcpy128(buffer, read_ahead, nr_to_read * 2048);
+            for (i = sector, o = 0; i < sector + 30; i++, o++) {
+                readbuf = read_ahead + o * 2048;
+                cache_nr = FileGetOldestBuffer();
+                age_count++;
+                cdbuffer[cache_nr].age = age_count;
+                cdbuffer[cache_nr].sector_nr = i;
+                memcpy128(cdbuffer[cache_nr].data, readbuf, 2048);
+            }
+        }
+    } else {
+        for (i = sector, o = 0; i < sector + nr_to_read; i++, o++) {
+            int cached;    // our name
+
+            cached = FileGetCachedSector(i, (char *) buffer + o * 2048);
+            readbuf = (char *) buffer + o * 2048;
+            if (!cached) {
+                int cache_nr;    // recorded only in the demo
+
+                sceCdRead(i, 1, readbuf, &cdmode);
+                sceCdSync(0);
+                MESSAGE("************* SHOULD NEVER GET HERE ************************\n");
+                cache_nr = FileGetOldestBuffer();
+                MESSAGE("cache nr %d\n", cache_nr);
+                age_count++;
+                cdbuffer[cache_nr].age = age_count;
+                cdbuffer[cache_nr].sector_nr = i;
+                memcpy128(cdbuffer[cache_nr].data, readbuf, 2048);
+            }
+        }
+    }
 }
 
 /*
@@ -241,12 +427,6 @@ int FileLength(int file)
     return len;
 }
 
-// What is left of a message that the release doesn't have: it gives no code, but the compiler gave out the registers with something here.
-// Our name, and our form: what the original had isn't known. Only for FileReadAlloc
-static inline void message_gone(void)
-{
-}
-
 /*
 ================
 FileReadAlloc
@@ -259,9 +439,11 @@ char *FileReadAlloc(char *name)
     int f;
     int len;
     char *m;
+    int ret;    // our name
 
     f = FileOpen(name);
     if (f < 0) {
+        MESSAGE("failed to open file %s\n", name);
         return NULL;
     }
     len = FileSeek(f, 0, 2);
@@ -269,8 +451,9 @@ char *FileReadAlloc(char *name)
     len &= ~1023;
     FileSeek(f, 0, 0);
     m = memalign(16, len);
-    if (FileRead(f, m, len) <= 0) {
-        message_gone();    // Music 3000 prints "failed to read from file %s\n"
+    ret = FileRead(f, m, len);
+    if (ret <= 0) {
+        MESSAGE("failed to read from file %s\n", name);
     }
 
     FileClose(f);

@@ -85,6 +85,10 @@ There are no drafts and no recorded places of locals, but the debug info has the
 | `mult a,s0,a` against `mult a,a,s0` | the order of the factors: `o * lag` against `lag * o` |
 | `if` against `?:` for a limit | `if (x < a) { x = b; }` leaves constants alone that `x = x < a ? b : x` folds |
 | `x + 16 > 640` in one branch and `x + 160 > 640` in the other | each branch has its own test; only the end is shared |
+| a register that is saved but never used; a comparison with nothing under it; two registers swapped | code that was gone only after the registers were given out. In file.c of this game: the messages that the demo prints. `x = x` with a global variable leaves the same trace. NOTES.md, "The trace of the removed messages" |
+| two registers exchanged in a whole function, and one copy of an address missing | a value that is set in another way somewhere else: `else { x = 0; }`, not `x = 0;` in front of the `if` (draw_video_menu) |
+| a constant that is added when the function runs, though all of it is known | an empty loop in front, `do { } while (0);`: the compiler works constants out only up to it (Kalidescope) |
+| one address computed anew in a loop, the others in front of it | no register was left. Look for what else needs one |
 | `move s3,a2; move s5,s3` at the start | `local = param`: the compiler turns the two around, so s3 is the local and s5 the parameter |
 
 The register of a recorded local says who is who: in render_save_to_mem the second loop counts in s3, and s3 is `offset`, not `i`.
