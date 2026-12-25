@@ -1123,6 +1123,7 @@ typedef struct {
     Decl *proto;                                             // functions declared inside this one
     int nproto;
     int nempty;                                              // DEBUG_ONLY() so far
+    int nmessage;                                            // MESSAGE() so far
 } Ctx;
 
 static const DebugFunc *find_debug(const char *unit, const char *name)
@@ -1903,7 +1904,7 @@ static void check_expression(Ctx *c, int a, int b, int is_statement)
         }
     }
     for (int eq = a + 1; eq < b; eq++) {                     // self-assignment, wherever it stands
-        if (!is(&t[eq], "=") || t[eq].macro) {
+        if (!is(&t[eq], "=")) {
             continue;
         }
         int from = eq, n, same = 1;
@@ -1924,9 +1925,17 @@ static void check_expression(Ctx *c, int a, int b, int is_statement)
         }
         const Tok *after = &t[eq + 1 + n < b ? eq + 1 + n : b];
         if (n && same && (eq + 1 + n >= b || is(after, ")") || is(after, ","))) {
+            // MESSAGE() stands for a message that the release doesn't have. It is allowed in file.c: NOTES.md has the evidence
+            if (t[eq].macro && n == 1 && is(&t[from], "message_off") && !strcmp(c->unit, "file.c")) {
+                if (!c->nmessage++) {
+                    report(c->f, t[from].line, c->fn->name, "R17", 0, "MESSAGE(), allowed only in file.c: list this function");
+                }
+                continue;
+            }
             int loads, own = original_sets_itself(c, from, eq, &loads);
             report(c->f, t[from].line, c->fn->name, "R17", !own, "`%s` assigns a value to itself%s", source_text(t, from, eq + 1 + n),
                    own ? ": the original's code does it too, perhaps through a macro"
+                   : t[eq].macro ? " through a macro: only MESSAGE() in file.c may do that"
                    : !is_statement || from > a || eq + 1 + n < b ? ": look for an assignment used as a value, `if ((x = f()) == -1)` or `y = x = f()`"
                    : !loads ? ", which leaves no code: nothing in the original asks for it" : ", and the original's code doesn't");
         }
@@ -2721,19 +2730,6 @@ static int prototype_of(const Ctx *c, const uint8_t *seen, int at, const char **
     return have;
 }
 
-// message_gone() of file.c stands for a message that the release doesn't have. It is allowed once, in FileReadAlloc
-static void check_message_gone(Ctx *c)
-{
-    int n = 0;
-
-    for (int i = 0; i < c->n; i++) {
-        if (is(&c->t[i], "message_gone")) {
-            int own = !strcmp(c->unit, "file.c") && !strcmp(c->fn->name, "FileReadAlloc") && !n++;
-            report(c->f, c->t[i].line, c->fn->name, "R17", !own, own ? "message_gone(), the only place for it: list this function" : "message_gone: allowed once, in FileReadAlloc");
-        }
-    }
-}
-
 // Without a prototype a float argument is passed as a double and the result is taken for an int. GCC knows the types of
 // its own built-in functions.
 static void check_calls(Ctx *c)
@@ -2867,12 +2863,9 @@ static void check_function(File *f, Function *fn, const char *unit)
     checking_unit = unit;
     const HhRow *r = find_row(recorded, nrecorded, unit, fn->name);
     if (!r) {
-        int known = !strcmp(unit, "file.c") && !strcmp(fn->name, "message_gone");      // see check_message_gone
         report(f, fn->line, fn->name, "R7", 0, "not one of the game's functions");
-        if (fn->body.n <= 2 && !known) {
+        if (fn->body.n <= 2) {
             report(f, fn->line, fn->name, "R17", 1, "a function of ours that does nothing");
-        } else if (fn->body.n > 2 && known) {
-            report(f, fn->line, fn->name, "R17", 1, "message_gone does something");
         }
     } else if (strcmp(r->file, unit)) {
         report(f, fn->line, fn->name, "R15", 0, "the original has it in %s", r->file);
@@ -2929,7 +2922,6 @@ static void check_function(File *f, Function *fn, const char *unit)
     check_offsets(&c);
     check_views(&c);
     check_calls(&c);
-    check_message_gone(&c);
     free(c.proto);
     free(c.handled);
     free(c.local);

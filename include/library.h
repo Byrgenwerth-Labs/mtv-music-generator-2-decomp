@@ -241,4 +241,11 @@ void sceeDemoEnd(void);
 // a debug macro of which only the empty loop is left. Only for Kalidescope: NOTES.md has the evidence
 #define DEBUG_ONLY() do { } while (0)
 
+// A message that the release doesn't have. No instruction of it is left, but something stood there until the compiler had given out the
+// registers. A global variable that is assigned to itself leaves the same trace. It is only declared, because no code uses it. Which variable
+// it was isn't known: its name and the macro's are ours, the texts are the demo's. Only for file.c: NOTES.md has the evidence. MESSAGE without
+// brackets is a type of the game
+extern int message_off;
+#define MESSAGE(args...) (message_off = message_off)
+
 #endif

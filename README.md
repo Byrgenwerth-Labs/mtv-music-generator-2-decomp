@@ -3,10 +3,10 @@
 A byte-matching decompilation of **MTV Music Generator 2 (Europe)**, PlayStation 2, SLES-50182, 1 May 2001. Its source started as that of the finished American release (https://github.com/lemiur/mtv-music-generator-2-decomp), which was built nine days later.
 47 of its 50 source files were built unoptimised, and all with debug info, so types, names, source files and lines are the originals.
 
-**Progress: 1,263 of 1,268 functions** of the game's own code compile to the original's bytes, 99.3% of 882,524 bytes, and 48 of the 50 files are complete. Five functions are missing, three of `file.c` and two of
-`render.c`, the same as in the American release: `notes/open/` has the best version of each, with what differs.
+**Progress: done.** All 1,268 functions of the game's own code (882,524 bytes, 50 files) compile to the original's bytes. In file.c a macro of ours stands for 18 messages that the release doesn't have:
+NOTES.md, "The trace of the removed messages", says what is known about them and what isn't.
 
-NOTES.md says what differs from the American release, how the compiler settings were tested, and what is still open.
+NOTES.md says what differs from the American release, how the compiler settings were tested, and what isn't known.
 
 No executable, picture, sound or other file of the game is in this repository, and neither is a compiler. You need your own copy of the game. The texts that stand in its code are here, because the
 source doesn't match without them: the menus, and in `legal.c` the credits and notes about the artists. They belong to their owners. This is an unofficial project, not connected with the game's
@@ -72,13 +72,12 @@ The same settings as for the American release, and each was tested again with th
 | `config/` | the compiler settings, and generated lists of functions, variables and symbols |
 | `tools/` | extraction, build, comparison, drafts and the rule checker. `tools/game.h` and the top of `tools/stabs.py` have what is particular to this game |
 | `docs/idioms.md` | which C gives which instructions |
-| `notes/open/` | the best version of each function that isn't in `src/`, with what was tried |
-| `NOTES.md`, `AGENTS.md` | what is known and open; the source rules |
+| `NOTES.md`, `AGENTS.md` | what is known and what isn't; the source rules |
 
 ## Is the comparison to be trusted?
 
-`build/bin/mutate` plants a mistake in the matching functions and compares again. Two rounds on the finished source (2026-12-25) planted 3,803 mistakes that compile, and 18 of them still matched. All were read, and none is a
-hole: 15 compile to the same code, such as `while (2)`, and 3 make a local buffer one byte longer on the same stack.
+`build/bin/mutate` plants a mistake in the matching functions and compares again. NOTES.md has the rounds on the finished source (2026-12-25) and each mistake that still matched. They compile to the same code, or stand in a test in
+front of a removed message, which the comparison can't see.
 
 The self-tests of the tools are in [Hard Hitter Tennis](https://github.com/lemiur/hard-hitter-tennis-decomp), where the tools come from.
 
