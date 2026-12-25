@@ -1,0 +1,16 @@
+{
+  "compilers": "~/ps2-compilers",
+  "cc": "ee-gcc2.9-991111/bin/ee-gcc",
+  "as": "ee-gcc2.9-991111/ee/bin/as",
+  "cflags": "-O0 -g -G8 -fno-common",
+  "asflags": "-g -G8",
+  "optimised": "file.c render.c rendfunc.c",
+  "optflags": "-O2",
+  "_optcc": "the optimised files were built with an older compiler, that of July 1999; see NOTES.md, 'The compiler'",
+  "optcc": "ee-gcc2.9-990721/bin/ee-gcc",
+  "_nosmall": "these files were built with -G0 in place of -G8; see NOTES.md, 'The compiler'",
+  "nosmall": "main.c file.c render.c rendfunc.c",
+  "_ints": "stands in for a release from between 2.9-990721 and 2.9-991111 that we don't have; see tools/cc.sh and NOTES.md",
+  "ints": "call",
+  "encoding": "cp1252"
+}
