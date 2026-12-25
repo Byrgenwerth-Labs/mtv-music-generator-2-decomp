@@ -238,5 +238,7 @@ void sceeDemoEnd(void);
 #define ABS(x) ((x) > 0 ? (x) : -(x))
 #define DEG2RAD(x) ((x) * 3.1415927f / 180.0f)
 #define RAD2DEG(x) ((x) * 180.0f / 3.1415927f)
+// a debug macro of which only the empty loop is left. Only for Kalidescope: NOTES.md has the evidence
+#define DEBUG_ONLY() do { } while (0)
 
 #endif

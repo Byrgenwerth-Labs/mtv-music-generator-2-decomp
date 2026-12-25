@@ -14,6 +14,8 @@ The rules are those of the [Hard Hitter Tennis project](https://github.com/lemiu
 - **`TZOOM`:** notepara.c and sampedit.c have a type of that name each, with other members. Each defines its own.
 - **Macros of our own** are in `include/library.h`, marked as ours, and used only where compiling confirms them.
 - **Empty tests (R17).** This compiler keeps an empty `if`, an empty `else` and code that can't be reached, so the instructions prove them. `rules` accepts them where the function matches, and asks for a comment in the braces.
+- **Two forms that only the bytes show (R17),** each for one place: `DEBUG_ONLY()`, an empty loop, in Kalidescope (render.c), and `message_gone()`, an empty inline function, in FileReadAlloc (file.c). NOTES.md has the evidence. `rules` blocks
+  a second one, one in another function, and any other function of ours that does nothing.
 - **Inline assembly (R18):** only where the original has instructions that C can't give, and only for the stretch that has them.
 - **Texts:** the game's encoding is Windows-1252. `src/` is UTF-8, and the build converts it.
 - **Layout:** four spaces, the function's brace on its own line, other braces on the same line, always braced. The original's layout is unknown.

@@ -241,6 +241,42 @@ int FileLength(int file)
     return len;
 }
 
+// What is left of a message that the release doesn't have: it gives no code, but the compiler gave out the registers with something here.
+// Our name, and our form: what the original had isn't known. Only for FileReadAlloc
+static inline void message_gone(void)
+{
+}
+
+/*
+================
+FileReadAlloc
+
+Reads a whole file into new memory. Returns it, or NULL
+================
+*/
+char *FileReadAlloc(char *name)
+{
+    int f;
+    int len;
+    char *m;
+
+    f = FileOpen(name);
+    if (f < 0) {
+        return NULL;
+    }
+    len = FileSeek(f, 0, 2);
+    len += 1023;
+    len &= ~1023;
+    FileSeek(f, 0, 0);
+    m = memalign(16, len);
+    if (FileRead(f, m, len) <= 0) {
+        message_gone();    // Music 3000 prints "failed to read from file %s\n"
+    }
+
+    FileClose(f);
+    return m;
+}
+
 /*
 ================
 FileWrite

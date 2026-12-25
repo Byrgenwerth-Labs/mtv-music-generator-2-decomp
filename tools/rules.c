@@ -1122,6 +1122,7 @@ typedef struct {
     uint8_t *handled;                                        // casts already reported
     Decl *proto;                                             // functions declared inside this one
     int nproto;
+    int nempty;                                              // DEBUG_ONLY() so far
 } Ctx;
 
 static const DebugFunc *find_debug(const char *unit, const char *name)
@@ -2416,6 +2417,9 @@ static int read_statement(Ctx *c, int i, int end, int where)
             int close = closing(t, next + 1, end);
             if (is_zero(c, next + 2, close) && !t[i].macro) {
                 report(c->f, t[i].line, c->fn->name, "R17", 1, "do { } while (0) outside a macro");
+            } else if (is_zero(c, next + 2, close) && is(&t[i + 1], "{") && is(&t[i + 2], "}")) {
+                int own = !strcmp(c->unit, "render.c") && !strcmp(c->fn->name, "Kalidescope") && !c->nempty++;
+                report(c->f, t[i].line, c->fn->name, "R17", !own, own ? "DEBUG_ONLY(), the only place for it: list this function" : "a macro that is an empty loop: allowed once, in Kalidescope");
             }
             check_expression(c, next + 2, close, 0);
             next = close + 2;                                // its semicolon too
@@ -2717,6 +2721,19 @@ static int prototype_of(const Ctx *c, const uint8_t *seen, int at, const char **
     return have;
 }
 
+// message_gone() of file.c stands for a message that the release doesn't have. It is allowed once, in FileReadAlloc
+static void check_message_gone(Ctx *c)
+{
+    int n = 0;
+
+    for (int i = 0; i < c->n; i++) {
+        if (is(&c->t[i], "message_gone")) {
+            int own = !strcmp(c->unit, "file.c") && !strcmp(c->fn->name, "FileReadAlloc") && !n++;
+            report(c->f, c->t[i].line, c->fn->name, "R17", !own, own ? "message_gone(), the only place for it: list this function" : "message_gone: allowed once, in FileReadAlloc");
+        }
+    }
+}
+
 // Without a prototype a float argument is passed as a double and the result is taken for an int. GCC knows the types of
 // its own built-in functions.
 static void check_calls(Ctx *c)
@@ -2850,7 +2867,13 @@ static void check_function(File *f, Function *fn, const char *unit)
     checking_unit = unit;
     const HhRow *r = find_row(recorded, nrecorded, unit, fn->name);
     if (!r) {
+        int known = !strcmp(unit, "file.c") && !strcmp(fn->name, "message_gone");      // see check_message_gone
         report(f, fn->line, fn->name, "R7", 0, "not one of the game's functions");
+        if (fn->body.n <= 2 && !known) {
+            report(f, fn->line, fn->name, "R17", 1, "a function of ours that does nothing");
+        } else if (fn->body.n > 2 && known) {
+            report(f, fn->line, fn->name, "R17", 1, "message_gone does something");
+        }
     } else if (strcmp(r->file, unit)) {
         report(f, fn->line, fn->name, "R15", 0, "the original has it in %s", r->file);
     } else {
@@ -2906,6 +2929,7 @@ static void check_function(File *f, Function *fn, const char *unit)
     check_offsets(&c);
     check_views(&c);
     check_calls(&c);
+    check_message_gone(&c);
     free(c.proto);
     free(c.handled);
     free(c.local);

@@ -3,7 +3,7 @@
 A byte-matching decompilation of **MTV Music Generator 2 (USA)**, PlayStation 2, SLUS-20222, May 2001.
 47 of its 50 source files were built unoptimised, and all with debug info, so types, names, source files and lines are the originals.
 
-**Progress: 1,260 of 1,267 functions** of the game's own code compile to the original's bytes, 99.1% of 879,916 bytes, and 48 of the 50 files are complete. Seven functions are missing, four of `file.c` and three of
+**Progress: 1,262 of 1,267 functions** of the game's own code compile to the original's bytes, 99.3% of 879,916 bytes, and 48 of the 50 files are complete. Five functions are missing, three of `file.c` and two of
 `render.c`: `notes/open/` has the best version of each, with what differs.
 
 NOTES.md says what the code revealed, how the compilers were found, and what is still open.
@@ -77,8 +77,8 @@ the same static variables. It must also pass the [match] rules (`rules`); until 
 
 ## Is the comparison to be trusted?
 
-`build/bin/mutate` plants a mistake in the matching functions and compares again. A round on the finished source (2026-12-24) planted 933 mistakes that compile, and 5 of them still matched. All were read, and none is a
-hole, because they compile to the same code: `while (2)` twice, the size of another variable of the same type, and twice two `case` labels that return the same value.
+`build/bin/mutate` plants a mistake in the matching functions and compares again. A round on the finished source (2026-12-25) planted 955 mistakes that compile, and 5 of them still matched. All were read, and none is a
+hole, because they compile to the same code: `while (2)`, twice another variable or element of the same type inside a `sizeof`, and twice two `case` labels with the same number or the same value.
 
 The self-tests of the tools are in [Hard Hitter Tennis](https://github.com/lemiur/hard-hitter-tennis-decomp), where the tools come from.
 
@@ -87,4 +87,4 @@ The self-tests of the tools are in [Hard Hitter Tennis](https://github.com/lemiu
 - The game was never run for this project. What the comments say about it comes from reading the code.
 - There is no link step: functions are compared one by one, and no complete executable is built.
 - Many offsets and counts are still plain numbers: the debug info has no names for constants.
-- The European release isn't covered. It has the same functions and one more, and 31 of them have another size.
+- The European release has [a project of its own](https://github.com/lemiur/mtv-music-generator-2-europe-decomp). Its versions of FileCDSector and FileSystemInit, in `notes/open/`, are closer than the ones here.

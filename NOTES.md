@@ -85,19 +85,24 @@ The same drafts with every release of the 2.9 family and SN's compilers. `+` and
 
 ## Open
 
-**7 functions**, all written, in `notes/open/`. Each file says at its top what differs and what was tried.
+**5 functions**, all written, in `notes/open/`. Each file says at its top what differs and what was tried.
 
 | Function | File | Instructions that differ | |
 |---|---|---|---|
 | render_init | render.c | 2 of 252 | two instructions in the other order |
 | FileOpen | file.c | 6 of 35 | an address is computed earlier |
-| Kalidescope | render.c | 9 of 309 | one sum is folded that the original adds when it runs |
-| FileReadAlloc | file.c | 11 of 38 | two registers swapped |
 | FileSystemInit | file.c | 30 of 83 | a `switch` with ten cases and nothing left under them |
 | FileCDSector | file.c | 57 of 198 | `buffer` and `readbuf` share a register |
 | draw_video_menu | render.c | 104 of 1036 | one missing copy of an address, which swaps two registers |
 
 FileSystemInit stays open on purpose: its comparisons come back only with a statement under each case that does nothing, and nothing shows what stood there.
+
+**Two forms that only the bytes show**, each for one place, here and in the European release, where they were found:
+
+- `DEBUG_ONLY()` in Kalidescope (render.c), an empty loop in front of the packet's first call. Without it 9 of 309 instructions differ: the compiler works out a sum that the original adds when it runs. In the European release it was
+  tried at all 92 places between two statements, and only this one matches. It is probably what is left of a debug macro; Music 3000, the studio's later game, has such a macro, too. The name is ours.
+- `message_gone()` in FileReadAlloc (file.c), an empty inline function under the test of FileRead's result. Without it 11 of 38 instructions differ, two registers swapped. Music 3000 prints "failed to read from file %s\n" there. What
+  the original had isn't known.
 
 **Judgements that could be wrong**
 
