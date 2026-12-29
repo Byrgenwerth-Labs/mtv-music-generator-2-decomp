@@ -99,6 +99,19 @@ the same static variables. It must also pass the [match] rules (`rules`); until 
 
 </details>
 <details>
+<summary><b>What is missing</b></summary>
+
+The map and the figures count the code that this project decompiles: 879,916 of the 1,042,556 bytes of code in the executable (84%). The rest isn't here:
+
+| What | Functions | Bytes | |
+|---|---|---|---|
+| Libraries that come with the tools: Sony's, the C library, GCC's | 867 | 158,720 | part of every PS2 game |
+| Without a name: the space between functions, and small pieces of the libraries |  | 3,920 |  |
+
+[`config/left_out.csv`](config/left_out.csv) names every function of it.
+
+</details>
+<details>
 <summary><b>Compiler</b></summary>
 
 | | |
