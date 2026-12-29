@@ -1,0 +1,51 @@
+file,bytes,linked,why
+animicon.c,6236,yes,
+asc2sjis.c,1412,yes,
+audiodec.c,3860,yes,
+autochord.c,10124,yes,
+autogen.c,10252,yes,
+cconfig.c,17976,yes,
+comms.c,28728,no,.data: 25 of 19342 words differ; .sdata: 5 of 26 words differ; .text: 70 of 7227 words differ
+demomode.c,868,yes,
+diamond.c,52116,no,.text: 19 of 13063 words differ
+disp.c,2928,no,.text: 2 of 735 words differ
+drawimag.c,18364,yes,
+envelope.c,47868,no,.sdata: 17 of 49 words differ; .text: 240 of 11989 words differ
+file.c,2760,no,.text: 10 of 694 words differ
+fxeditor.c,15204,yes,
+history.c,16872,no,.text: 7 of 4224 words differ
+jammode.c,71952,no,.text: 5 of 18006 words differ
+jfont.c,9452,yes,
+jmemcard.c,3672,yes,
+jpad.c,5780,yes,
+jtexture.c,19032,yes,
+jwad.c,5064,no,.text: 20 of 1275 words differ
+language.c,4684,yes,
+legal.c,8136,yes,
+loadsave.c,18164,no,.text: 29 of 4548 words differ
+main.c,7772,no,.text: 42 of 1951 words differ
+mediapl.c,5388,yes,
+memcard.c,48696,no,.text: 4 of 12204 words differ
+menu.c,8148,yes,
+menutest.c,66432,no,.text: 13 of 16636 words differ
+message.c,7140,yes,
+modules.c,1012,yes,
+movie.c,4196,no,.text: 3 of 1056 words differ
+musicpl.c,6424,no,.text: 11 of 1612 words differ
+musictrack.c,56056,no,.text: 10 of 14044 words differ
+notepara.c,19448,no,.text: 13 of 4875 words differ
+options.c,17504,no,.text: 1 of 4394 words differ
+pointer.c,14088,yes,
+readbuf.c,840,yes,
+render.c,39480,no,.text: 143 of 9908 words differ
+rendfunc.c,12316,yes,
+riffedit.c,40852,no,.data: 87 of 38318 words differ; .text: 67 of 10232 words differ
+rifflib.c,38400,no,.text: 35 of 9616 words differ
+sampedit.c,28772,no,.text: 13 of 7219 words differ
+shortcut.c,1224,yes,
+skins.c,12052,yes,
+strfile.c,1392,yes,
+vibuf.c,6896,yes,
+videodec.c,3368,no,.text: 9 of 846 words differ
+videolib.c,49532,no,.text: 1 of 12407 words differ
+vobuf.c,984,yes,
