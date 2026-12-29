@@ -107,8 +107,10 @@ The map and the figures count the code that this project decompiles: 882,524 of 
 
 | What | Functions | Bytes | |
 |---|---|---|---|
-| Libraries that come with the tools: Sony's, the C library, GCC's | 867 | 158,720 | part of every PS2 game |
+| Libraries that come with the tools: Sony's, the C library, GCC's | 496 | 80,640 | part of every PS2 game |
 | Without a name: the space between functions, and small pieces of the libraries |  | 3,936 |  |
+
+More of the program's code is in [`named/`](named), compared by the functions' names alone, because it has no debug info or isn't the studio's: part of Sony's libraries. Of its 371 functions 261 match (38,068 bytes), with everything they refer to; 110 still differ. `python tools/named.py` compiles and compares them, and [`config/named.csv`](config/named.csv) lists each with its state. These are first versions; the names of types, members, parameters and of some files are ours. Some files are still in several pieces, with a number at the end of the name (`graphdev_2.c`). The figures don't count them.
 
 [`config/left_out.csv`](config/left_out.csv) names every function of it.
 

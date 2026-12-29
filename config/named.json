@@ -1,0 +1,93 @@
+[
+  {
+    "files": [
+      "named/sony/libcdvd/eecdvd.c",
+      "named/sony/libkernel/crt0.c",
+      "named/sony/libkernel/filestub.c",
+      "named/sony/libkernel/iopheap.c",
+      "named/sony/libkernel/klib.c",
+      "named/sony/libkernel/sifcmd.c",
+      "named/sony/libmc/libmc.c",
+      "named/sony/libpad/libpad.c",
+      "named/sony/libsdr/sdr_main.c",
+      "named/sony/libvu0/libvu0.c"
+    ],
+    "cpp": "ee-gcc2.9-991111/bin/ee-gcc",
+    "cc1": "ee-gcc2.9-991111/lib/gcc-lib/ee/2.9-ee-991111/cc1",
+    "as": "ee-gcc2.9-991111/ee/bin/as",
+    "cflags": "-O2 -G0",
+    "include": [
+      "named/sony/include/07"
+    ]
+  },
+  {
+    "files": [
+      "named/sony/libc/strcat.c",
+      "named/sony/libc/strcmp.c",
+      "named/sony/libc/strcpy.c",
+      "named/sony/libc/strlen.c",
+      "named/sony/libc/strncmp.c",
+      "named/sony/libc/strncpy.c",
+      "named/sony/libcdvd/eecdvd_2.c",
+      "named/sony/libdev/devfont.c",
+      "named/sony/libdev/devvu0.c",
+      "named/sony/libdev/devvu1.c",
+      "named/sony/libdma/libdma.c",
+      "named/sony/libgraph/graphdev.c",
+      "named/sony/libkernl/eeloadfile.c",
+      "named/sony/libkernl/intr.c",
+      "named/sony/libkernl/iopreset.c",
+      "named/sony/libkernl/sifrpc.c",
+      "named/sony/libkernl/thread.c",
+      "named/sony/libmpeg/mpeg.c",
+      "named/sony/libmpeg/pack.c",
+      "named/sony/libmtap/libmtap.c"
+    ],
+    "cpp": "ee-gcc2.9-991111/bin/ee-gcc",
+    "cc1": "ee-gcc2.9-991111-01-dtls13010/lib/gcc-lib/ee/2.9-ee-991111-01/cc1",
+    "as": "ee-gcc2.9-991111-01-dtls13010/ee/bin/as",
+    "cflags": "-O2 -G0",
+    "include": [
+      "named/sony/include/08"
+    ]
+  },
+  {
+    "files": [
+      "named/sony/libsceedemo/libsceedemo.c"
+    ],
+    "cpp": "ee-gcc2.9-991111/bin/ee-gcc",
+    "cc1": "ee-gcc2.9-991111-01-dtls13010/lib/gcc-lib/ee/2.9-ee-991111-01/cc1",
+    "as": "ee-gcc2.9-991111-01-dtls13010/ee/bin/as",
+    "cflags": "-O2 -G8",
+    "include": [
+      "named/sony/include/08"
+    ]
+  },
+  {
+    "files": [
+      "named/sony/libc/memchr.c",
+      "named/sony/libc/strchr.c",
+      "named/sony/libdev/devfont_2.c",
+      "named/sony/libgraph/graphdev_2.c",
+      "named/sony/libipu/ipuinit.c",
+      "named/sony/libipu/libipu.c",
+      "named/sony/libkernl/cache.c",
+      "named/sony/libkernl/glue.c",
+      "named/sony/libkernl/kprintf.c",
+      "named/sony/libkernl/tty.c",
+      "named/sony/libmpeg/csc.c",
+      "named/sony/libmpeg/defhandler.c",
+      "named/sony/libmpeg/init.c",
+      "named/sony/libmpeg/mpc.c",
+      "named/sony/libpkt/libgifpk.c",
+      "named/sony/libsdr/sdr_cb.c"
+    ],
+    "cpp": "ee-gcc2.9-991111/bin/ee-gcc",
+    "cc1": "ee-gcc2.9-991111/lib/gcc-lib/ee/2.9-ee-991111/cc1",
+    "as": "ee-gcc2.9-991111/ee/bin/as",
+    "cflags": "-O2 -G0",
+    "include": [
+      "named/sony/include/09"
+    ]
+  }
+]
