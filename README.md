@@ -1,17 +1,48 @@
-# MTV Music Generator 2 demo decompilation (Europe)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dark.svg">
+  <img src="docs/readme/banner-light.svg" alt="MTV Music Generator 2. Demo, Europe. Its developers still speak in it. With the share of its functions and code matched so far." width="100%">
+</picture>
+
+<div align="center">
+
+*A byte-matching decompilation of the demo of MTV Music Generator 2 (Europe)*<br>
+*(PlayStation 2): C that the original compiler turns back*<br>
+*into the game's own instructions, function by function.*
+
+</div>
+
+<div align="center">
+
+<sub>[status](docs/status.svg) &nbsp;·&nbsp; [what the code revealed](NOTES.md) &nbsp;·&nbsp; [which C gives which code](docs/idioms.md) &nbsp;·&nbsp; [the source rules](AGENTS.md)</sub>
+
+</div>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/heading-how-it-works-dark.svg">
+  <img src="docs/readme/heading-how-it-works-light.svg" alt="How it works" width="100%">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/how-it-works-dark.svg">
+  <img src="docs/readme/how-it-works-light.svg" alt="The source in src/ is compiled again with the original compiler and options, and compared with the original, function by function." width="100%">
+</picture>
 
 A byte-matching decompilation of the **demo of MTV Music Generator 2 (Europe)**, PlayStation 2. It is on the disc of the Official PlayStation 2 Magazine Demo 22 (SCED-50744), as `SLES_501.82`. Its source started as that of the finished
-full version (https://github.com/lemiur/mtv-music-generator-2-europe-decomp), whose executable has the same name. There is an American one, too (https://github.com/lemiur/mtv-music-generator-2-decomp).
+full version (https://github.com/Byrgenwerth-Labs/mtv-music-generator-2-europe-decomp), whose executable has the same name. There is an American one, too (https://github.com/Byrgenwerth-Labs/mtv-music-generator-2-decomp).
 46 of the demo's 49 source files were built unoptimised, and all with debug info, so types, names, source files and lines are the originals.
 
 **Progress: done.** All 1,236 functions of the program's own code (843,760 bytes, 49 files) compile to the original's bytes.
 
 NOTES.md says what differs from the full version, how the compiler settings were tested, which odd forms the source has and why, and what isn't known.
 
-No executable, picture, sound or other file of the demo is in this repository, and neither is a compiler. You need your own copy of the disc. The texts that stand in the program's code are here, because the
-source doesn't match without them: the developers' messages and some of the screens. They belong to their owners. This is an unofficial project, not connected with the game's developer or publishers, nor with the magazine.
+<a id="setup"></a>
 
-## Setup
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/heading-setup-dark.svg">
+  <img src="docs/readme/heading-setup-light.svg" alt="Setup" width="100%">
+</picture>
 
 1. Put the disc's `SLES_501.82` (5,997,341 bytes) in `orig/`. SHA-1: `acf22b7b9d6ac838bf6cf7c915b67f8b2b85b1de`. The full version's file of the same name is another one:
    `108ce236432d7a5c9552f727686eb6280ad934f8`. With that one in `orig/full/`, `near` can compare the two; nothing else needs it.
@@ -23,7 +54,12 @@ source doesn't match without them: the developers' messages and some of the scre
 
 You need Python 3.9 or later. `pip install capstone` adds instruction text to the listings.
 
-## Working on a function
+<a id="working-on-a-function"></a>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/heading-working-dark.svg">
+  <img src="docs/readme/heading-working-light.svg" alt="Working on a function" width="100%">
+</picture>
 
 ```
 python tools/show.py check_dongle                       # prototype, locals, original source lines and instructions with names
@@ -49,7 +85,21 @@ build/bin/draft check_dongle                            # a first draft in C; al
 A function counts as matched when its length and every instruction are identical, every address points at the same function, variable or constant as in the original, and it declares
 the same static variables. It must also pass the [match] rules (`rules`); until then it is MATCH-PENDING.
 
-## Compiler
+<table>
+<tr>
+<td>
+<details>
+<summary><b>The progress map</b></summary>
+
+<img src="docs/status.svg" alt="Progress map" width="780">
+
+<sub>Left: every function in address order; green is matched, yellow-green is open. Right: every source file, sized by its functions, filled from the bottom with its matched share. `python tools/status_chart.py` redraws it from `config/functions.csv` and `notes/open/`.</sub>
+
+<!-- status:figures -->1,236 of 1,236 functions matched (100%), 843,760 of 843,760 bytes (100%).
+
+</details>
+<details>
+<summary><b>Compiler</b></summary>
 
 | | |
 |---|---|
@@ -61,7 +111,9 @@ the same static variables. It must also pass the [match] rules (`rules`); until 
 2.9-991111 is the closest release that is available for the other 46 files, not the exact one: one setting stands in for a difference, `"ints": "call"`. The older compiler is used as it is. NOTES.md, "The compiler", has the
 evidence from this program.
 
-## Layout
+</details>
+<details>
+<summary><b>Layout</b></summary>
 
 | Path | |
 |---|---|
@@ -73,16 +125,35 @@ evidence from this program.
 | `docs/idioms.md` | which C gives which instructions |
 | `NOTES.md`, `AGENTS.md` | what is known and what isn't; the source rules |
 
-## Is the comparison to be trusted?
+</details>
+<details>
+<summary><b>Is the comparison to be trusted?</b></summary>
 
 `build/bin/mutate` plants a mistake in the matching functions and compares again. Two rounds on the finished source (2026-12-25) planted 2,132 mistakes, and 1,836 of them compiled. 1,828 were noticed. The other 8 were read, and none is
 a hole: five compile to the same code, and three make a local buffer one byte longer, on the same stack.
 
-The self-tests of the tools are in [Hard Hitter Tennis](https://github.com/lemiur/hard-hitter-tennis-decomp), where the tools come from.
+The self-tests of the tools are in [Hard Hitter Tennis](https://github.com/Byrgenwerth-Labs/hard-hitter-tennis-decomp), where the tools come from.
 
-## Not done yet
+</details>
+<details>
+<summary><b>Not done yet</b></summary>
 
 - The program was never run for this project. What the comments say about it comes from reading the code.
 - There is no link step: functions are compared one by one, and no complete executable is built.
 - Many offsets and counts are still plain numbers: the debug info has no names for constants.
 - A few locals of the three optimised files have names of ours, because the debug info doesn't list them. They are marked `our name`.
+
+</details>
+<details>
+<summary><b>Disclaimer</b></summary>
+
+No executable, picture, sound or other file of the demo is in this repository, and neither is a compiler. You need your own copy of the disc. The texts that stand in the program's code are here, because the
+source doesn't match without them: the developers' messages and some of the screens. They belong to their owners. This is an unofficial project, not connected with the game's developer or publishers, nor with the magazine.
+
+Rights holders who have a concern about this repository can write to the e-mail address on
+[the organization's GitHub profile](https://github.com/Byrgenwerth-Labs).
+
+</details>
+</td>
+</tr>
+</table>
