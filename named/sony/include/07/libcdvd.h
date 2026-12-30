@@ -4,6 +4,8 @@
 
 /* Our names for the RPC packet types and command values. Meanings not
    explicit in the calls (in particular CD_CB_EXIT) are guesses. */
+#define CD_READ_SERVER 0x80000595
+#define CD_POWER_SERVER 0x80000596
 #define CD_SEARCH_SERVER 0x80000597
 #define CD_CHAIN_END 0xffffffff
 enum {
@@ -11,9 +13,11 @@ enum {
     CD_TOC_SIZE = 2064, CD_SHORT_TOC_SIZE = 1024
 };
 enum {
+    CD_POWER_RETRY_LIMIT = 16,
     CD_POLL = 1, CD_CB_EXIT = 1, CD_POWER_OFF = 11, CD_NOT_READY = 6,
     CD_LEAD_IN = 150, CD_SECONDS = 60, CD_FRAMES = 75, CD_PATH = 256,
-    CD_CHAIN_WORDS = 64 * 3, CD_IOP_ADDR = 1,
+    CD_CHAIN_COUNT = 1, CD_CHAIN_ADDR = 2, CD_CHAIN_STRIDE = 3,
+    CD_CHAIN_WORDS = 64 * CD_CHAIN_STRIDE, CD_IOP_ADDR = 1,
     CD_2048 = 0, CD_2328 = 1, CD_2340 = 2
 };
 enum {
@@ -22,7 +26,7 @@ enum {
     CD_CMD_STOP, CD_CMD_PAUSE
 };
 enum {
-    CD_RPC_READ = 1, CD_RPC_TOC = 4, CD_RPC_SEEK, CD_RPC_STANDBY,
+    CD_RPC_POWER = 1, CD_RPC_READ = 1, CD_RPC_TOC = 4, CD_RPC_SEEK, CD_RPC_STANDBY,
     CD_RPC_STOP, CD_RPC_PAUSE, CD_RPC_READ_IOP = 13, CD_RPC_READY,
     CD_RPC_CHAIN
 };
@@ -45,7 +49,7 @@ typedef struct {
 } CdRead;
 
 typedef struct {
-    u_int words[CD_CHAIN_WORDS + 3];
+    u_int words[CD_CHAIN_WORDS + CD_CHAIN_STRIDE];
     sceCdRMode mode;
     u_int *position;
 } CdChain;
@@ -55,9 +59,7 @@ typedef struct {
     u_int reserved[2];
 } CdToc;
 
-int ncmd_prechk(int command);
 int sceCdSync(int mode);
-int PowerOffCB(void);
 void *sceCdCallback(CdlCB function);
 void _Cdvd_cbLoop(void);
 int sceCdInitEeCB(int priority, void *stack, int size);

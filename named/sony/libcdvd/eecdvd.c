@@ -3,30 +3,54 @@
 static char __ps2_libinfo__[16] = "PsIIlibcdvd 2100";
 
 int CD_debug = 0;
+static int scmd_sema_keep_cmd = 0;
+static int ncmd_sema_keep_cmd = 0;
 static int cb_thid = 0;
 int ncmd_semid = -1;
 int scmd_semid = -1;
 int cb_semid = -1;
 int c_cb_sem = 0;
 int Init_seq = 0;
+/* The eight per-service bind flags are consecutive in the ELF. Only
+   power, search and read use their bindings in these entry points. */
+static int _icmd_bind = -1;
+static int _sf_bind = -1;
+static int _rd_bind = -1;
+static int _ncmd_bind = -1;
+static int _scmd_bind = -1;
+static int _scmd_dr_bind = -1;
+static int _scmd_bk_bind = -1;
+static int _it_bind = -1;
+/* Keep the original data layout. c_cnt.78 belongs to sceCdInit, outside
+   this set. The stream entry points use stm_status and dum_mode. */
+static int c_cnt = 0;
+static int stm_status = 0;
 CdlCB sceCdCbfunc = 0;
 int sceCdCbfunc_num = 0;
 int sceCdCbfunc_number = 0;
+sceCdRMode dum_mode = {0};
 static int my_thid;
 static struct ThreadParam my_th_info, cb_tp;
 
-static int ncmd_sema_keep_cmd = 0;
-static int _sf_bind = -1;
-static int ncmdrdata[16] DMA_ALIGN, sfrdata[16] DMA_ALIGN;
+/* Array capacities are guesses from the BSS symbols and DMA alignment. */
+static int ncmdrdata[24] DMA_ALIGN;
+static sceSifClientData icmdcd;
+static int func_num;
+/* icmdrdata starts at 0x4afc40. The next DMA buffer starts 64 bytes
+   later. PowerOffCB itself requests no reply. */
+static int icmdrdata[16] DMA_ALIGN;
 static CdSearch _sf_data DMA_ALIGN;
+static int sfrdata[16] DMA_ALIGN;
 static sceSifClientData cdrd, cdrdsf;
 static SifReadEdges _rd_intr_data DMA_ALIGN;
 static CdRead _rd_data DMA_ALIGN;
 static CdChain _rdc_data DMA_ALIGN;
 static u_int _Read_cur_pos DMA_ALIGN;
-static CdToc _gt_data;
+static CdToc _gt_data __attribute__((aligned(16)));
 static u_char tocbf[CD_TOC_SIZE] DMA_ALIGN;
 static u_int _lbn_prm;
+
+static int PowerOffCB(void);
 
 /* Replace the callback when the drive has no pending command. */
 void *sceCdCallback(CdlCB function)
@@ -65,12 +89,14 @@ void _Cdvd_cbLoop(void)
 {
     for (;;) {
         WaitSema(cb_semid);
+        /* This build tests 1 here, although cdvd_exit stores -1. */
         if (sceCdCbfunc_num == CD_CB_EXIT) {
             c_cb_sem = 0;
             ExitThread();
         }
         if (CD_debug > 0) {
-            printf("sceCdCbfunc= %d sceCdCbfunc_num= %d\n", sceCdCbfunc, sceCdCbfunc_number);
+            printf("sceCdCbfunc= %d sceCdCbfunc_num= %d\n",
+                   (int)sceCdCbfunc, sceCdCbfunc_number);
         }
         if (sceCdCbfunc && sceCdCbfunc_number) {
             sceCdCbfunc(sceCdCbfunc_number);
@@ -165,6 +191,44 @@ int sceCdPosToInt(sceCdlLOCCD *pos)
            * CD_FRAMES + FROM_BCD(pos->sector) - CD_LEAD_IN;
 }
 
+/* Request the next power-off notification from the IOP. */
+static int PowerOffCB(void)
+{
+    int delay, retries;
+
+    sceSifInitRpc(0);
+    if (_icmd_bind < 0) {
+        retries = 0;
+        for (;;) {
+            if (sceSifBindRpc(&icmdcd, CD_POWER_SERVER, 0) < 0) {
+                if (CD_debug > 0) {
+                    printf("Libcdvd bind err PowerOffCB\n");
+                }
+                for (delay = SIF_BIND_DELAY; delay--;) {
+                    /* Retry a failed bind. */
+                }
+            } else {
+                if (icmdcd.serve) {
+                    _icmd_bind = 0;
+                    break;
+                }
+                for (delay = SIF_BIND_DELAY; delay--;) {
+                    /* Wait for the power-off server. */
+                }
+                if (retries++ > CD_POWER_RETRY_LIMIT) {
+                    return 0;
+                }
+            }
+        }
+    }
+    func_num = CD_POWER_OFF;
+    if (sceSifCallRpc(&icmdcd, CD_RPC_POWER, SIF_RPC_NOWAIT, 0, 0,
+                      0, 0, cd_callback, &func_num) < 0) {
+        return 0;
+    }
+    return 1;
+}
+
 /* Look up a path on the disc and copy the uncached file record back. */
 int sceCdSearchFile(sceCdlFILE *file, const char *name)
 {
@@ -194,13 +258,13 @@ int sceCdSearchFile(sceCdlFILE *file, const char *name)
                 continue;
             }
             if (cdrdsf.serve) {
+                _sf_bind = 0;
                 break;
             }
             for (delay = SIF_BIND_DELAY; delay--;) {
                 /* Wait for the server. */
             }
         }
-        _sf_bind = 0;
     }
     for (i = 0; i < CD_PATH; i++) {
         if (!(_sf_data.name[i] = name[i])) {
@@ -235,22 +299,62 @@ int sceCdSearchFile(sceCdlFILE *file, const char *name)
     return result;
 }
 
+/* Lock the normal command channel and bind its RPC server on first use. */
+static int ncmd_prechk(int command)
+{
+    int delay, id;
+
+    cmd_sem_init();
+    id = PollSema(ncmd_semid);
+    if (ncmd_semid != id) {
+        if (CD_debug > 0) {
+            printf("Ncmd fail sema cur_cmd:%d keep_cmd:%d\n",
+                   command, ncmd_sema_keep_cmd);
+        }
+        return 0;
+    }
+    ncmd_sema_keep_cmd = command;
+    ReferThreadStatus(my_thid, &my_th_info);
+    if (sceCdSync(CD_POLL)) {
+        SignalSema(ncmd_semid);
+        return 0;
+    }
+    sceSifInitRpc(0);
+    if (_rd_bind < 0) {
+        for (;;) {
+            if (sceSifBindRpc(&cdrd, CD_READ_SERVER, 0) < 0) {
+                if (CD_debug > 0) {
+                    printf("Libcdvd bind err N CMD\n");
+                }
+                for (delay = SIF_BIND_DELAY; delay--;) {
+                    /* Retry a failed bind. */
+                }
+                continue;
+            }
+            if (cdrd.serve) {
+                _rd_bind = 0;
+                break;
+            }
+            for (delay = SIF_BIND_DELAY; delay--;) {
+                /* Wait for the command server. */
+            }
+        }
+    }
+    return 1;
+}
+
 /* Query readiness on the normal command channel. */
 int sceCdNcmdDiskReady(void)
 {
-    int result, sema;
-
     if (!ncmd_prechk(CD_CMD_READY)) {
         return 0;
     }
-    result = sceSifCallRpc(&cdrd, CD_RPC_READY, 0, 0, 0, ncmdrdata,
-                           sizeof(int), 0, 0);
-    sema = ncmd_semid;
-    if (result < 0) {
-        SignalSema(sema);
+    if (sceSifCallRpc(&cdrd, CD_RPC_READY, 0, 0, 0, ncmdrdata,
+                      sizeof(int), 0, 0) < 0) {
+        SignalSema(ncmd_semid);
         return 0;
     }
-    SignalSema(sema);
+    SignalSema(ncmd_semid);
     return *(int *)UNCACHED(ncmdrdata);
 }
 
@@ -283,10 +387,10 @@ int sceCdReadChain(const u_int *chain, sceCdRMode *mode)
         }
         _rdc_data.words[i] = *chain++;
     }
-    end = (i / 3) * 3;
+    end = (i / CD_CHAIN_STRIDE) * CD_CHAIN_STRIDE;
     _rdc_data.words[end] = CD_CHAIN_END;
-    _rdc_data.words[end + 1] = CD_CHAIN_END;
-    _rdc_data.words[end + 2] = CD_CHAIN_END;
+    _rdc_data.words[end + CD_CHAIN_COUNT] = CD_CHAIN_END;
+    _rdc_data.words[end + CD_CHAIN_ADDR] = CD_CHAIN_END;
     _rdc_data.mode.trycount = mode->trycount;
     _rdc_data.mode.spindlctrl = mode->spindlctrl;
     _rdc_data.mode.datapattern = mode->datapattern;
@@ -309,7 +413,8 @@ int sceCdReadChain(const u_int *chain, sceCdRMode *mode)
     if (CD_debug > 0) {
         printf("call CdReadChain cmd 1\n");
     }
-    for (i = 1; i < end; i += 3) {
+    /* Start on the count word of each triple. The address follows it. */
+    for (i = CD_CHAIN_COUNT; i < end; i += CD_CHAIN_STRIDE) {
         if (!(_rdc_data.words[i + 1] & CD_IOP_ADDR)) {
             if (CD_debug > 0) {
                 printf("sceSifWriteBackDCache addr= 0x%08x size= %d\n",

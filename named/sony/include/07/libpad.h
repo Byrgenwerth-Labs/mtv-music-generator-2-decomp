@@ -2,17 +2,17 @@
 #define LIBPAD_H
 #include "ee.h"
 
-/* Our names for the PADMAN layouts and private constants. Task, config
-   and initialization field meanings are guesses from their uses. */
+/* tPadDma occurs in a libpad diagnostic. Other private names are ours.
+   Task, config, wait and reserved fields are guesses from their uses. */
 #define PAD_SERVER 0x80000100
 enum {
     PAD_PORTS = 2, PAD_SLOTS = 4, PAD_FRAMES = 2, PAD_VERSION = 3, PAD_RPC = 1,
     PAD_DMA_ENTRIES = 16, PAD_BIND_DELAY = 0x10000, PAD_DATA_EMPTY = 0xff, PAD_ACT_BYTES = 6,
-    PAD_STATE_COUNT = 8, PAD_REQ_LIMIT = 4,
+    PAD_CLOSE_WAIT = 1, PAD_STATE_COUNT = 8, PAD_REQ_LIMIT = 4,
     PAD_TASK_READ = 1, PAD_CONFIG_QUERY = 1, PAD_CONFIG_READY = 2,
     PAD_MASK_MODEL = 2, PAD_INFO_COUNT = -1,
     PAD_OPEN = 1, PAD_SET_MODE = 6, PAD_DIRECT = 7, PAD_ALIGN = 8,
-    PAD_BUTTONS = 10, PAD_CLOSE = 14, PAD_INIT = 16,
+    PAD_BUTTONS = 10, PAD_CLOSE = 14, PAD_END = 15, PAD_INIT = 16, PAD_GET_VERSION = 18,
     PAD_CONFIG_ID = 0xf3, PAD_PRESS_MASK = 0x3ffff, PAD_PRESS_ENABLE = 0xfff
 };
 enum {
@@ -40,7 +40,7 @@ typedef struct {
     u_char pad[4];
     u_char state, reqState, task;
     u_char reservedState[6], mask[4], tail[3];
-} PadDma;
+} tPadDma;
 
 typedef union {
     u_long128 quad;
@@ -52,7 +52,7 @@ typedef union {
 
 typedef struct {
     int open, port, slot;
-    PadDma *dma;
+    tPadDma *dma;
     u_int iop;
     u_int reserved[3];
     PadOutput out;
@@ -64,10 +64,14 @@ typedef struct {
     union {
         struct {
             int result;
-            u_int arg, iop;
-        } port;
+            u_long128 *addr;
+            u_int iop;
+        } open;
         struct {
-            int result, mode;
+            int result, wait;
+        } close;
+        struct {
+            int result, reserved;
         } init;
         struct {
             u_char data[PAD_ACT_BYTES], pad[2];
@@ -79,15 +83,16 @@ typedef struct {
         struct {
             int offset, lock, result;
         } mode;
+        int result;
         u_char bytes[116];
     } params;
 } PadRpc;
 
 int kprintf(const char *format, ...);
 void SyncDCache(void *start, void *end);
-int scePadGetModVersion(void);
 
 int scePadInit(int mode);
+int scePadEnd(void);
 int scePadPortOpen(int port, int slot, u_long128 *addr);
 int scePadPortClose(int port, int slot);
 int scePadGetFrameCount(int port, int slot);

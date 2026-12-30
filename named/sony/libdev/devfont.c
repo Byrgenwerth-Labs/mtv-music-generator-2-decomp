@@ -6,7 +6,7 @@ enum {
     GIF_CHANNEL = 2, LINE_QWORDS = 0x2300, SPR_COLUMNS = 4,
     SPR_BASE = 0x70000000, SPR_HALF = 0x2000, SPR_MASK = 0x3fff,
     DMA_SPR = 0x80000000,
-    AUTO = 0, SJIS, EUC, JIS, ESCAPE = 27
+    EE_ARG_REGS = 8, AUTO = 0, SJIS, EUC, JIS, ESCAPE = 27
 };
 static DevConsole s_Cons[CONSOLES];
 
@@ -106,7 +106,7 @@ void sceDevConsDraw(DevConsole *con)
     u_long128 storage[2][LINE_QWORDS];
     sceDmaChan *gif;
     u_int width, height, row;
-    int current, next = 0;
+    int current = 0;
     u_short *text;
     gif = sceDmaGetChan(GIF_CHANNEL);
     width = con->width;
@@ -116,8 +116,6 @@ void sceDevConsDraw(DevConsole *con)
     sceGifPkInit(&packet[1], storage[1]);
     gif->chcr.TTE = 1;
     for (row = 0; row < height; row++) {
-        current = next;
-        next = current ^ 1;
         sceGifPkReset(&packet[current]);
         sceDevFontRefStrN(&packet[current], &con->font, 0, row, text, width);
         sceGifPkEnd(&packet[current], 0, 0, 0);
@@ -125,6 +123,7 @@ void sceDevConsDraw(DevConsole *con)
         FlushCache(0);
         sceGsSyncPath(0, 0);
         sceDmaSend(gif, packet[current].pBase);
+        current ^= 1;
         text += width;
     }
     sceGsSyncPath(0, 0);
@@ -136,7 +135,7 @@ void sceDevConsDrawS(DevConsole *con)
     sceGifPacket packet[2];
     sceDmaChan *gif;
     u_int width, height, row, col, count;
-    int current, next = 0;
+    int current = 0;
     u_short *text;
     gif = sceDmaGetChan(GIF_CHANNEL);
     width = con->width;
@@ -147,17 +146,16 @@ void sceDevConsDrawS(DevConsole *con)
     gif->chcr.TTE = 1;
     for (row = 0; row < height; row++) {
         for (col = 0; col < width; col += count) {
-            current = next;
             count = width - col;
             if (count > SPR_COLUMNS)
                 count = SPR_COLUMNS;
             sceGifPkReset(&packet[current]);
-            next ^= 1;
             sceDevFontRefStrN(&packet[current], &con->font, col, row, text, count);
             sceGifPkEnd(&packet[current], 0, 0, 0);
             sceGifPkTerminate(&packet[current]);
             sceGsSyncPath(0, 0);
             sceDmaSend(gif, (void *)(((u_int)packet[current].pBase & SPR_MASK) | DMA_SPR));
+            current ^= 1;
             text += count;
         }
     }
@@ -183,15 +181,17 @@ void sceDevConsSetColor(DevConsole *con, u_char index, u_char r, u_char g, u_cha
 /* Format text, consume color and encoding escapes, and count printed cells. */
 int sceDevConsPrintf(DevConsole *con, const char *format, ...)
 {
-    char buffer[1024];
+    char buffer[1024], *args;
     u_char *text = (u_char *)buffer;
     u_short ch, code;
     int count = 0;
     u_int encoding = AUTO;
     u_char second;
-    /* EE varargs start in the saved argument registers after con and format. */
-    vsprintf(buffer, format, (char *)__builtin_next_arg(format) -
-             (8 - 2) * sizeof(long));
+    /* EE va_start for this signature. GCC va-mips.h uses args_info(2)
+     * to count the occupied argument slots before the saved varargs. */
+    args = (char *)__builtin_next_arg(format) -
+           (EE_ARG_REGS - __builtin_args_info(2)) * sizeof(long);
+    vsprintf(buffer, format, args);
     while ((ch = *text++) != 0) {
         if (ch == ESCAPE) {
             u_char first = text[0], last = text[1];
@@ -213,7 +213,7 @@ int sceDevConsPrintf(DevConsole *con, const char *format, ...)
             u_char color = *text++;
             if (!color)
                 break;
-            if ((u_char)(color - '0') < 8) {
+            if (color >= '0' && color <= '7') {
                 if (con)
                     con->attr = color - '0';
                 continue;
@@ -226,10 +226,10 @@ int sceDevConsPrintf(DevConsole *con, const char *format, ...)
             code = second | (ch << 8);
             switch (encoding) {
             case AUTO:
-                if (ch < 0xa0 || ((u_short)(ch - 0xe0) < 16 && (code & 255) < 0xa1)) {
+                if (ch < 0xa0 || (ch >= 0xe0 && ch < 0xf0 && (code & 255) < 0xa1)) {
                     encoding = SJIS;
                     ch = sjis2jis(code);
-                } else if ((u_short)(ch - 0xe0) < 16) {
+                } else if (ch >= 0xe0 && ch < 0xf0) {
                     /* An ambiguous pair leaves detection open for the next one. */
                     encoding = AUTO;
                     ch = euc2jis(code);
