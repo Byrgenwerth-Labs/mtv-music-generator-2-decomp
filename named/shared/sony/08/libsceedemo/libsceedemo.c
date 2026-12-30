@@ -1,6 +1,10 @@
 /* .mdebug names src/libsceedemo.c. The library directory is our guess. */
+#include "libsceedemo.h"
 #include "kpriv.h"
 #include "eeio.h"
+
+enum { DEMO_LANGUAGE = 1, DEMO_ASPECT, DEMO_PLAYMODE, DEMO_IDLE_TIMEOUT,
+       DEMO_GAMEPLAY_TIMEOUT, DEMO_ARGC };
 
 int argc_copy;
 char **argv_copy;
@@ -18,12 +22,12 @@ void sceeDemoStart(int argc, char **argv, u_short *language, u_short *aspect,
 
     argc_copy = argc;
     argv_copy = argv;
-    if (argc >= 6) {
-        simpleatoi(argv[1], language);
-        simpleatoi(argv[2], aspect);
-        simpleatoi(argv[3], playmode);
-        simpleatoi(argv[4], idle_timeout);
-        simpleatoi(argv[5], gameplay_timeout);
+    if (argc >= DEMO_ARGC) {
+        simpleatoi(argv[DEMO_LANGUAGE], language);
+        simpleatoi(argv[DEMO_ASPECT], aspect);
+        simpleatoi(argv[DEMO_PLAYMODE], playmode);
+        simpleatoi(argv[DEMO_IDLE_TIMEOUT], idle_timeout);
+        simpleatoi(argv[DEMO_GAMEPLAY_TIMEOUT], gameplay_timeout);
     }
 }
 

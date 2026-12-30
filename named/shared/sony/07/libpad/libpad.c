@@ -12,6 +12,7 @@ static PadSlot PadData[PAD_PORTS][PAD_SLOTS];
 static PadRpc buffer DMA_ALIGN;
 
 static int scePadInit2(int mode);
+static int scePadGetModVersion(void);
 
 /* Advance the outgoing packet sequence and queue a 20-byte SIF transfer. */
 static void _send_to_iop(int port, int slot)
@@ -78,7 +79,7 @@ static int scePadInit2(int mode)
         PadData[1][slot].port = 0;
     }
     buffer.command = PAD_INIT;
-    buffer.params.init.mode = 0;
+    buffer.params.init.reserved = 0;
     if (sceSifCallRpc(&padsif[0], PAD_RPC, 0, &buffer, sizeof(buffer),
                       &buffer, sizeof(buffer), 0, 0) < 0) {
         return 0;
@@ -86,11 +87,25 @@ static int scePadInit2(int mode)
     return buffer.params.init.result;
 }
 
+/* Close the driver and clear the initialization flag on success. */
+int scePadEnd(void)
+{
+    buffer.command = PAD_END;
+    if (sceSifCallRpc(&padsif[0], PAD_RPC, 0, &buffer, sizeof(buffer),
+                      &buffer, sizeof(buffer), 0, 0) < 0) {
+        return 0;
+    }
+    if (buffer.params.result == 1) {
+        isInit = 0;
+    }
+    return buffer.params.result;
+}
+
 /* Initialize both DMA frames and register their address with PADMAN. */
 int scePadPortOpen(int port, int slot, u_long128 *addr)
 {
-    PadDma *frames;
-    PadDma *current;
+    tPadDma *frames;
+    tPadDma *current;
     int i;
 
     if ((u_int)addr & (EE_DMA_LINE - 1)) {
@@ -101,7 +116,7 @@ int scePadPortOpen(int port, int slot, u_long128 *addr)
         kprintf("libpad: pad port is already open [%d][%d]\n", port, slot);
         return 0;
     }
-    frames = (PadDma *)addr;
+    frames = (tPadDma *)addr;
     current = frames;
     for (i = 0; i < PAD_FRAMES; i++, current++) {
         current->frame = 0;
@@ -114,16 +129,16 @@ int scePadPortOpen(int port, int slot, u_long128 *addr)
     buffer.command = PAD_OPEN;
     buffer.port = port;
     buffer.slot = slot;
-    buffer.params.port.arg = (u_int)addr;
+    buffer.params.open.addr = addr;
     if (sceSifCallRpc(&padsif[0], PAD_RPC, 0, &buffer, sizeof(buffer),
                       &buffer, sizeof(buffer), 0, 0) < 0) {
         return 0;
     }
-    PadData[port][slot].iop = buffer.params.port.iop;
+    PadData[port][slot].iop = buffer.params.open.iop;
     PadData[port][slot].out.quad = 0;
     PadData[port][slot].dma = frames;
     PadData[port][slot].open = 1;
-    return buffer.params.port.result;
+    return buffer.params.open.result;
 }
 
 /* Close an open slot and clear its local flag after the RPC. */
@@ -135,19 +150,19 @@ int scePadPortClose(int port, int slot)
     buffer.command = PAD_CLOSE;
     buffer.port = port;
     buffer.slot = slot;
-    buffer.params.port.arg = 1;
+    buffer.params.close.wait = PAD_CLOSE_WAIT;
     if (sceSifCallRpc(&padsif[0], PAD_RPC, 0, &buffer, sizeof(buffer),
                       &buffer, sizeof(buffer), 0, 0) < 0) {
         return 0;
     }
     PadData[port][slot].open = 0;
-    return buffer.params.port.result;
+    return buffer.params.close.result;
 }
 
 /* Synchronize both DMA buffers and select the newer frame. */
-static PadDma *scePadGetDmaStr(int port, int slot)
+static tPadDma *scePadGetDmaStr(int port, int slot)
 {
-    PadDma *frames = PadData[port][slot].dma;
+    tPadDma *frames = PadData[port][slot].dma;
     int index = 0;
 
     SyncDCache(frames, frames + PAD_FRAMES);
@@ -160,7 +175,7 @@ static PadDma *scePadGetDmaStr(int port, int slot)
 /* Return the newest DMA frame number. */
 int scePadGetFrameCount(int port, int slot)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -172,7 +187,7 @@ int scePadGetFrameCount(int port, int slot)
 /* Copy the most recent pad report and return its length. */
 int scePadRead(int port, int slot, u_char *rdata)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -185,7 +200,7 @@ int scePadRead(int port, int slot, u_char *rdata)
 /* Report a stable pad as executing while a request is pending. */
 int scePadGetState(int port, int slot)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return scePadStateClosed;
@@ -213,7 +228,7 @@ void scePadStateIntToStr(int state, char *dest)
 /* Update request status in the current frame. */
 static int scePadSetReqState(int port, int slot, int state)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -226,7 +241,7 @@ static int scePadSetReqState(int port, int slot, int state)
 /* Read the current request status. */
 int scePadGetReqState(int port, int slot)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -249,7 +264,7 @@ void scePadReqIntToStr(int state, char *dest)
 /* Query the actuator count or one actuator attribute. */
 int scePadInfoAct(int port, int slot, int act, int term)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -280,7 +295,7 @@ int scePadInfoAct(int port, int slot, int act, int term)
 /* Query actuator combinations, their sizes or their members. */
 int scePadInfoComb(int port, int slot, int comb, int offs)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -311,7 +326,7 @@ int scePadInfoComb(int port, int slot, int comb, int offs)
 /* Read the current mode or a supported mode ID. */
 int scePadInfoMode(int port, int slot, int term, int offs)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -411,10 +426,11 @@ int scePadSetActAlign(int port, int slot, const u_char *data)
     return request->params.direct.result;
 }
 
-/* Assemble the supported button mask from four little-endian bytes. */
+/* Assemble the four mask bytes with the EE's 64-bit shifts and return
+   the low word. The mask starts at an unaligned address in tPadDma. */
 static int scePadGetButtonMask(int port, int slot)
 {
-    PadDma *frame;
+    tPadDma *frame;
 
     if (!PadData[port][slot].open) {
         return 0;
@@ -426,7 +442,7 @@ static int scePadGetButtonMask(int port, int slot)
     if (frame->modeConfig < PAD_CONFIG_READY || frame->model < PAD_MASK_MODEL) {
         return 0;
     }
-    return (u_long)frame->mask[0] + ((u_long)frame->mask[1] << 8)
+    return frame->mask[0] + ((u_long)frame->mask[1] << 8)
          + ((u_long)frame->mask[2] << 16) + ((u_long)frame->mask[3] << 24);
 }
 
@@ -472,4 +488,15 @@ int scePadExitPressMode(int port, int slot)
         return 0;
     }
     return scePadSetButtonInfo(port, slot, 0);
+}
+
+/* Ask PADMAN for its module version. */
+static int scePadGetModVersion(void)
+{
+    buffer.command = PAD_GET_VERSION;
+    if (sceSifCallRpc(&padsif[0], PAD_RPC, 0, &buffer, sizeof(buffer),
+                      &buffer, sizeof(buffer), 0, 0) < 0) {
+        return 0;
+    }
+    return buffer.params.result;
 }
