@@ -7,9 +7,9 @@ enum { MTAP_OPEN = 0x80000901, MTAP_CLOSE, MTAP_CONNECTION, MTAP_PRIORITY,
        MTAP_RETRY_DELAY = 0x10000 };
 
 /* Retry while the server is still coming up. */
-#define BIND_SERVICE(client, service) do { \
-    int delay; \
+#define BIND_SERVICE(client, service) \
     for (;;) { \
+        int delay; \
         if (sceSifBindRpc(&(client), service, 0) < 0) { \
             DPRINT("libmtap: bind failed\n"); \
             exit(-1); \
@@ -18,8 +18,7 @@ enum { MTAP_OPEN = 0x80000901, MTAP_CLOSE, MTAP_CONNECTION, MTAP_PRIORITY,
             break; \
         for (delay = MTAP_RETRY_DELAY; delay--; ) \
             ; \
-    } \
-} while (0)
+    }
 
 /* Bind the five services and check the module's major version. */
 int sceMtapInit(void)

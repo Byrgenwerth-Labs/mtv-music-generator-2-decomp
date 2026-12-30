@@ -14,12 +14,15 @@ __asm__(
     "    lui $3,%hi(__bss_objend)\n"
     "    addiu $2,$2,%lo(__sbss_obj)\n"
     "    addiu $3,$3,%lo(__bss_objend)\n"
-    "clear_bss:\n"
+    "1:\n"
     "    nop\n"
     "    nop\n"
     "    sq $0,0($2)\n"
     "    bltu $2,$3,clear_bss\n"
     "    addiu $2,$2,16\n"
+    /* Resolve the short backward branch after its delay slot. Otherwise
+       the SN assembler inserts a third nop in this six-instruction loop. */
+    ".equ clear_bss,1b\n"
     /* SetupThread(gp, stack, stack_size, args, root) */
     "    lui $4,%hi(_gp)\n"
     "    lui $5,%hi(_stack)\n"
@@ -69,4 +72,26 @@ __asm__(
     "    daddu $4,$0,$0\n"
     ".end _exit\n"
     ".set reorder\n"
+);
+
+/* Terminate a thread returning through its root handler. Assembly. */
+__asm__(
+    ".text\n"
+    ".set noreorder\n"
+    ".ent _root\n"
+    "_root:\n"
+    "    addiu $3,$0,35\n"     /* ExitThread */
+    "    syscall\n"
+    ".end _root\n"
+    ".set reorder\n"
+);
+
+/* This game's _stack and _heap_size are both the EE default (-1).
+   Define them after their uses so the assembler resolves the signed
+   HI16/LO16 pairs together. The argument block size is a guess from
+   the distance to the next BSS contribution. */
+__asm__(
+    ".equ _stack,-1\n"
+    ".equ _heap_size,-1\n"
+    ".lcomm _args,384\n"
 );
