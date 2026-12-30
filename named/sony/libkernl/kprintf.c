@@ -2,6 +2,9 @@
 
 #define FRACTION_BITS 52
 #define EXP_BIAS 1023
+#define EXP_BITS 11
+#define SIGN_EXP_BITS (1 + EXP_BITS)
+#define SIGNIFICAND_BITS (1 + FRACTION_BITS)
 #define OVERFLOW_RESULT 9999
 #define PRINT_BUFSIZE 32
 
@@ -16,18 +19,32 @@ static int kputchar(int ch)
     return ch;
 }
 
+/* Expand LF to CR/LF when the kernel uses the serial port. */
+static void serialPutchar(int ch)
+{
+    if (ch == '\n') {
+        kputchar('\r');
+        kputchar('\n');
+    } else {
+        kputchar(ch);
+    }
+}
+
+/* Initial output hook from the kprintf.c data segment. */
+static void (*_putchar)(int) = serialPutchar;
+
 /* Extract the magnitude from the bits of a double, retaining two rounding bits. */
 int ftoi(u_long mantissa)
 {
-    long exponent = mantissa << 1;
-    exponent = (u_long)exponent >> 53;
+    long exponent = (mantissa << 1) >> SIGNIFICAND_BITS;
     exponent -= EXP_BIAS + FRACTION_BITS;
 
-    if (exponent < -53)
+    if (exponent < -SIGNIFICAND_BITS)
         return 0;
-    if (exponent > 12)
+    if (exponent > SIGN_EXP_BITS)
         return OVERFLOW_RESULT;
-    mantissa = ((mantissa << 12) >> 12) | (1UL << FRACTION_BITS);
+    mantissa = (mantissa << SIGN_EXP_BITS) >> SIGN_EXP_BITS;
+    mantissa |= 1UL << FRACTION_BITS;
     if (exponent < 0) {
         exponent = -exponent;
         mantissa >>= exponent - 2;
@@ -59,144 +76,163 @@ double itof(long value)
         magnitude >>= 1;
     }
     magnitude = exponent + EXP_BIAS;
-    if (exponent < 53) {
+    if (exponent < SIGNIFICAND_BITS) {
         value <<= 64 - exponent;
-        value >>= 12;
+        value >>= SIGN_EXP_BITS;
     }
     return sign | (magnitude << FRACTION_BITS) | value;
 }
 
-extern int (*_putchar)(int);
-extern void printfloat(double);
-
 /* Arguments in the kernel format area occupy eight-byte slots. */
-#define GET_ARG(type) (*(type *)((args += 8) - 8))
-#define UNSIGNED_ARG() (modifier == 'l' ? GET_ARG(u_long) : \
-                        modifier == 'h' ? GET_ARG(u_short) : GET_ARG(u_int))
-#define SIGNED_ARG() (modifier == 'l' ? GET_ARG(long) : \
-                      modifier == 'h' ? GET_ARG(short) : GET_ARG(int))
-#define PRINT_DIGITS() do { \
-    if (padding && padding < digits) digits = padding; \
-    while (*digits) _putchar(*digits++); \
-} while (0)
+#define GET_ARG(type) (*(type *)((args += sizeof(long)) - sizeof(long)))
+#define GET_NUMBER(type, short_type, long_type) \
+    (length == 'l' ? GET_ARG(long_type) : \
+     length == 'h' ? GET_ARG(short_type) : GET_ARG(type))
 
-/* Format the kernel's integer, floating point, character and string conversions. */
-void _printf(char *fmt, char *args)
+/* Process the kernel's small format language. */
+void _printf(const char *format, char *args)
 {
-    char buf[PRINT_BUFSIZE], *digits, *padding, *str;
-    int modifier, width;
-    u_long number;
-    long signedNumber;
-    float real;
-
-    while (*fmt) {
-        padding = 0;
-        modifier = 0;
-        if (*fmt != '%') {
-            _putchar(*fmt++);
-            continue;
-        }
-        fmt++;
-        while (*fmt == '0' || *fmt == 'l' || *fmt == 'h') {
-            if (*fmt == '0') {
-                if ((u_char)(fmt[1] - '0') <= 9) {
-                    width = *++fmt - '0';
-                    if (fmt[1] >= '0' && fmt[1] <= '9') {
-                        width = width * 10 + *++fmt - '0';
-                        if (width >= PRINT_BUFSIZE)
-                            width = PRINT_BUFSIZE - 1;
+    char number[PRINT_BUFSIZE];
+    char *p;
+    u_long magnitude;
+    long signedValue;
+    while (*format) {
+        char *pad = 0;
+        int length = 0;
+        if (*format == '%') {
+            for (;;) {
+                switch (*++format) {
+                case '0': {
+                    int width = format[1] - '0';
+                    char second = format[2];
+                    if ((u_char)width < 10) {
+                        if ((u_int)(second - '0') < 10) {
+                            width = width * 10 + (second - '0');
+                            format += 2;
+                            if (width >= PRINT_BUFSIZE) width = PRINT_BUFSIZE - 1;
+                        } else {
+                            ++format;
+                        }
+                        pad = &number[PRINT_BUFSIZE - 1 - width];
+                        while (width > 0) {
+                            number[PRINT_BUFSIZE - 1 - width--] = '0';
+                        }
                     }
-                    padding = buf + PRINT_BUFSIZE - 1 - width;
-                    while (width > 0) {
-                        buf[PRINT_BUFSIZE - 1 - width] = '0';
-                        width--;
-                    }
+                    continue;
                 }
-            } else {
-                modifier = *fmt;
+                case 'l':
+                    length = 'l';
+                    continue;
+                case 'h':
+                    length = 'h';
+                    continue;
+                case 'o': {
+                    magnitude = GET_NUMBER(u_int, u_short, u_long);
+                    p = &number[PRINT_BUFSIZE - 1];
+                    *p = 0;
+                    if (!magnitude) {
+                        *--p = '0';
+                    } else {
+                        while (magnitude) {
+                            *--p = '0' + (magnitude & 7);
+                            magnitude >>= 3;
+                        }
+                    }
+                    if (pad && pad < p) p = pad;
+                    while (*p) _putchar(*p++);
+                    break;
+                }
+                case 'x': {
+                    magnitude = GET_NUMBER(u_int, u_short, u_long);
+                    p = &number[PRINT_BUFSIZE - 1];
+                    *p = 0;
+                    if (!magnitude) {
+                        *--p = '0';
+                    } else {
+                        while (magnitude) {
+                            u_long digit = magnitude & 15;
+                            *--p = digit < 10 ? '0' + digit : 'a' - 10 + digit;
+                            magnitude >>= 4;
+                        }
+                    }
+                    if (pad && pad < p) p = pad;
+                    while (*p) _putchar(*p++);
+                    break;
+                }
+                case 'd': {
+                    signedValue = GET_NUMBER(int, short, long);
+                    p = &number[PRINT_BUFSIZE - 1];
+                    *p = 0;
+                    if (!signedValue) {
+                        *--p = '0';
+                    } else {
+                        if (signedValue < 0) {
+                            signedValue = -signedValue;
+                            _putchar('-');
+                        }
+                        while (signedValue) {
+                            *--p = '0' + signedValue % 10;
+                            signedValue /= 10;
+                        }
+                    }
+                    if (pad && pad < p) p = pad;
+                    while (*p) _putchar(*p++);
+                    break;
+                }
+                case 'u': {
+                    magnitude = GET_NUMBER(u_int, u_short, u_long);
+                    p = &number[PRINT_BUFSIZE - 1];
+                    *p = 0;
+                    if (!magnitude) {
+                        *--p = '0';
+                    } else {
+                        while (magnitude) {
+                            *--p = '0' + magnitude % 10;
+                            magnitude /= 10;
+                        }
+                    }
+                    if (pad && pad < p) p = pad;
+                    while (*p) _putchar(*p++);
+                    break;
+                }
+                case 'e':
+                case 'f': {
+                    float value = GET_ARG(float);
+                    if (value == 0.0f) {
+                        _putchar('0');
+                    } else {
+                        printfloat(value);
+                    }
+                    break;
+                }
+                case 's': {
+                    char *str = GET_ARG(char *);
+                    if (!*str) {
+                        _putchar('(');
+                        _putchar('n');
+                        _putchar('u');
+                        _putchar('l');
+                        _putchar('l');
+                        _putchar(')');
+                    } else {
+                        p = str;
+                        while (*p) _putchar(*p++);
+                    }
+                    break;
+                }
+                case 'c': {
+                    signedValue = GET_ARG(char);
+                    _putchar(signedValue);
+                    break;
+                }
+                default:
+                    break;
+                }
+                break;
             }
-            fmt++;
+        } else {
+            _putchar(*format);
         }
-        switch (*fmt++) {
-        case 'o':
-            number = UNSIGNED_ARG();
-            digits = buf + PRINT_BUFSIZE - 1;
-            *digits = 0;
-            if (!number)
-                *--digits = '0';
-            while (number) {
-                *--digits = '0' + (number & 7);
-                number >>= 3;
-            }
-            PRINT_DIGITS();
-            break;
-        case 'x':
-            number = UNSIGNED_ARG();
-            digits = buf + PRINT_BUFSIZE - 1;
-            *digits = 0;
-            if (!number)
-                *--digits = '0';
-            while (number) {
-                int nibble = number & 15;
-                *--digits = nibble < 10 ? nibble + '0' : nibble + 'a' - 10;
-                number >>= 4;
-            }
-            PRINT_DIGITS();
-            break;
-        case 'd':
-            signedNumber = SIGNED_ARG();
-            digits = buf + PRINT_BUFSIZE - 1;
-            *digits = 0;
-            if (!signedNumber)
-                *--digits = '0';
-            else if (signedNumber < 0) {
-                signedNumber = -signedNumber;
-                _putchar('-');
-            }
-            while (signedNumber) {
-                *--digits = signedNumber % 10 + '0';
-                signedNumber /= 10;
-            }
-            PRINT_DIGITS();
-            break;
-        case 'u':
-            number = UNSIGNED_ARG();
-            digits = buf + PRINT_BUFSIZE - 1;
-            *digits = 0;
-            if (!number)
-                *--digits = '0';
-            while (number) {
-                *--digits = number % 10 + '0';
-                number /= 10;
-            }
-            PRINT_DIGITS();
-            break;
-        case 'e':
-        case 'f':
-            real = GET_ARG(float);
-            if (real == 0)
-                _putchar('0');
-            else
-                printfloat(real);
-            break;
-        case 's':
-            str = GET_ARG(char *);
-            if (!*str) {
-                _putchar('(');
-                _putchar('n');
-                _putchar('u');
-                _putchar('l');
-                _putchar('l');
-                _putchar(')');
-            } else {
-                while (*str)
-                    _putchar(*str++);
-            }
-            break;
-        case 'c':
-            signedNumber = GET_ARG(char);
-            _putchar(signedNumber);
-            break;
-        }
+        ++format;
     }
 }

@@ -1,4 +1,5 @@
 #include "ee.h"
+/* EE thread parameters. The option field at offset 32 holds a user word. */
 struct ThreadParam {
     int status;
     void *entry, *stack;

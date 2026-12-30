@@ -18,23 +18,25 @@ int sceTtyWrite(const char *src, int length)
     while (length--) {
         if (*src == '\n') {
             *dst++ = '\r';
-            if (++size >= sizeof(packet->text))
+            if (++size >= TTY_CAPACITY)
                 break;
         }
         *dst++ = *src++;
         used++;
-        if (++size >= sizeof(packet->text))
+        if (++size >= TTY_CAPACITY)
             break;
     }
-    tinfo.length = size + 12;
+    tinfo.length = size + TTY_HEADER_BYTES;
     packet->length = tinfo.length;
     if (sceDeci2ReqSend(tinfo.socket, packet->destination) < 0) {
         tinfo.busy = 0;
         EI();
         return -1;
     }
-    while (tinfo.busy)
+    /* The DECI2 callback releases the queue when the send completes. */
+    while (tinfo.busy) {
         sceDeci2Poll(tinfo.socket);
+    }
     EI();
     return used;
 }

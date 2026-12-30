@@ -3,7 +3,7 @@
 #define ENOMEM 12
 #define MEMORY_SIZE (2 * 1024 * 1024)
 
-/* Wait for the next vertical blank and acknowledge the interrupt. */
+/* Acknowledge pending VBlank, wait for a new one, then clear the request. */
 void VSync(void)
 {
     INTC_STAT = INTC_VBLANK_S;
@@ -12,7 +12,7 @@ void VSync(void)
     INTC_STAT = INTC_VBLANK_S;
 }
 
-/* Also accept a kernel notification and return the saved counter. */
+/* Poll INTC or accept a kernel notification and return the saved counter. */
 u_long VSync2(void)
 {
     int flag;
@@ -31,11 +31,9 @@ void *sbrk(int increment)
 {
     static char *heap_ptr = _end;
     char *next, *old;
-    int status;
-    READ_STATUS(status);
-    status &= STATUS_EIE;
+    u_int status = interrupt_state();
     if (status)
-        DI();
+        disable_interrupts();
     next = heap_ptr + increment;
     if (next > EndOfHeap()) {
         *__errno() = ENOMEM;
@@ -54,10 +52,14 @@ void putnum(u_int value)
 {
     char buf[9], *p = buf;
     int i;
-    u_int digit;
+    int digit;
     for (i = 7; i >= 0; i--) {
         digit = (value >> (i * 4)) & 15;
-        *p++ = digit < 10 ? '0' + digit : 'a' + digit - 10;
+        if (digit < 10)
+            digit += '0';
+        else
+            digit += 'a' - 10;
+        *p++ = digit;
     }
     *p = 0;
     print(buf);

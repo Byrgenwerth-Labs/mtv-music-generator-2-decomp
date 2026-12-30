@@ -8,7 +8,7 @@
 enum { POOL_FREE, POOL_USED, POOL_END = 3 };
 enum { FRAME_TL = 0xf9, FRAME_TR = 0xf5, FRAME_BL = 0xfa, FRAME_BR = 0xf6,
        FRAME_H = 0xfc, FRAME_V = 0xf3 };
-#define FONT_XYZ(x,y) (0xffffffff00000000UL | ((u_long)(y) << 16) | (u_int)(x))
+#define FONT_XYZ(x,y) ((u_int)(x) | ((u_long)(y) << 16) | 0xffffffff00000000UL)
 #define FONT_RGBA 0x80ffffff
 #define FONT_TAG 0xc400000000008000UL
 #define FONT_PRIM 0xc2
@@ -17,13 +17,17 @@ enum { FRAME_TL = 0xf9, FRAME_TR = 0xf5, FRAME_BL = 0xfa, FRAME_BR = 0xf6,
 #define JIS_LAST 0x2473
 #define FONT_HIRAGANA 0x80
 #define FONT_UNKNOWN 0x7f
+#define FONT_PIXEL_STEP 12
+#define FONT_CELL_WIDTH 128
+#define FONT_CELL_HEIGHT 96
+#define FONT_BORDER_BASE 0xf0
 
 static PoolWord s_Pool[POOL_WORDS] = { { POOL_UNINITIALIZED, 15 } };
 
-void sceDevConsPutc(DevCons *, int, int, u_short);
-u_short sceDevConsGetc(DevCons *, int, int);
-void sceDevConsPiece(DevCons *, int, int, u_char, u_char);
 static void chaGifPkOpenGifTag2(sceGifPacket *, u_long, u_long);
+static void sceDevConsPutc(DevCons *, int, int, u_short);
+static u_short sceDevConsGetc(DevCons *, int, int);
+static void sceDevConsPiece(DevCons *, int, int, u_char, u_char);
 
 /* Write a printable character, handle line controls and scroll if necessary. */
 void sceDevConsPut(DevCons *cons, u_char ch, u_char attr)
@@ -54,9 +58,9 @@ u_short sceDevConsGet(DevCons *cons)
 {
     u_short cell = sceDevConsGetc(cons, cons->x, cons->y);
     if (++cons->x >= cons->width) {
-        if (cons->height <= cons->y) {
-            cons->y = cons->height;
+        if (cons->y >= cons->height) {
             cons->x = cons->width;
+            cons->y = cons->height;
         } else {
             cons->x = 0;
             cons->y++;
@@ -80,23 +84,23 @@ void sceDevConsClearBox(DevCons *cons, int x, int y, u_int width, u_int height)
             sceDevConsPutc(cons, x + col, y + row, BLANK_CELL);
 }
 
-/* Move a rectangle in overlap order; the reverse loop uses unsigned >= 0 as
- * in the original binary, which never exits its inner loop. */
+/* Copy a console rectangle in overlap order. The original reverse path has
+ * an unconditional back edge and never leaves the last row. Guess: the
+ * original tested an unsigned column for nonnegative. */
 void sceDevConsMove(DevCons *cons, int dx, int dy, int sx, int sy, u_int width, u_int height)
 {
     u_int row, col;
     if (dy < sy || (dy == sy && dx < sx)) {
         for (row = 0; row < height; row++)
             for (col = 0; col < width; col++) {
-                u_short cell = sceDevConsGetc(cons, sx + col, sy + row);
-                sceDevConsPutc(cons, dx + col, dy + row, cell);
+                sceDevConsPutc(cons, dx + col, dy + row,
+                               sceDevConsGetc(cons, sx + col, sy + row));
             }
     } else {
-        for (row = height - 1; row >= 0; row--)
-            for (col = width - 1; col >= 0; col--) {
-                u_short cell = sceDevConsGetc(cons, sx + col, sy + row);
-                sceDevConsPutc(cons, dx + col, dy + row, cell);
-            }
+        row = height - 1;
+        for (col = width - 1; ; col--)
+            sceDevConsPutc(cons, dx + col, dy + row,
+                           sceDevConsGetc(cons, sx + col, sy + row));
     }
 }
 
@@ -182,10 +186,11 @@ static void sceDevFontRefDirectImage(sceGifPacket *packet, u_long xyz, u_int ste
 {
     u_int row;
     if (image) {
-        xyz -= (step + 4) << 16;
-        for (row = 8; row; row--) {
-            u_char mask = image;
-            xyz += step << 16;
+        step <<= 16;
+        xyz -= step + (4 << 16);
+        for (row = 8; row--;) {
+            u_char mask = image & 0xff;
+            xyz += step;
             image >>= 8;
             if (mask) {
                 chaGifPkOpenGifTag2(packet, FONT_TAG, fontMask[mask]);
@@ -218,9 +223,10 @@ static int sceDevFontRefStrN(sceGifPacket *packet, DevFont *font, int col, int r
     while (count--) {
         u_short cell = *text++;
         u_char ch = cell;
+        u_int attr = cell >> 8;
         if (!ch)
             break;
-        sceDevFontRefDirectImage(packet, FONT_XYZ(x, y), step, font->colors[(cell >> 8) & 7],
+        sceDevFontRefDirectImage(packet, FONT_XYZ(x, y), step, font->colors[attr & 7],
                                  sceFont8[ch], font->context);
         x += advance;
         used++;
@@ -229,29 +235,30 @@ static int sceDevFontRefStrN(sceGifPacket *packet, DevFont *font, int col, int r
 }
 
 /* Store one cell if both coordinates are in bounds. */
-void sceDevConsPutc(DevCons *cons, int x, int y, u_short cell)
+static void sceDevConsPutc(DevCons *cons, int x, int y, u_short cell)
 {
     if (x >= 0 && x < cons->width && y >= 0 && y < cons->height)
         cons->cells[y * cons->width + x] = cell;
 }
 
 /* Return a blank cell for coordinates outside the console. */
-u_short sceDevConsGetc(DevCons *cons, int x, int y)
+static u_short sceDevConsGetc(DevCons *cons, int x, int y)
 {
-    if (x < 0 || x >= cons->width || y < 0 || y >= cons->height)
+    if (x < 0 || x >= cons->width)
+        return BLANK_CELL;
+    if (y < 0 || y >= cons->height)
         return BLANK_CELL;
     return cons->cells[y * cons->width + x];
 }
 
 /* Merge intersecting border segments into a single glyph. */
-void sceDevConsPiece(DevCons *cons, int x, int y, u_char piece, u_char attr)
+static void sceDevConsPiece(DevCons *cons, int x, int y, u_char piece, u_char attr)
 {
     if (x >= 0 && x < cons->width && y >= 0 && y < cons->height) {
-        u_short *cell = &cons->cells[y * cons->width + x];
-        u_char old = *cell;
-        if (old > 0xf0)
-            piece |= old;
-        *cell = piece | (attr << 8);
+        u_char old = cons->cells[y * cons->width + x];
+        if (old > FONT_BORDER_BASE)
+            piece = old | piece;
+        cons->cells[y * cons->width + x] = piece | (attr << 8);
     }
 }
 
@@ -278,44 +285,49 @@ static void chaGifPkOpenGifTag2(sceGifPacket *packet, u_long tag, u_long regs)
 }
 
 /* Find a free extent in the console pool, splitting off any unused words. */
-static void *chaMemAlloc(u_int bytes)
+static void *chaMemAlloc(u_int request)
 {
-    u_int index = 0, words;
+    u_int index;
+    void *result = 0;
     if (s_Pool[0].words == POOL_UNINITIALIZED) {
         s_Pool[0].words = POOL_WORDS - 2;
         s_Pool[0].state = POOL_FREE;
         s_Pool[POOL_WORDS - 1].words = 0;
         s_Pool[POOL_WORDS - 1].state = POOL_END;
     }
-    words = (bytes + 3) >> 2;
+    request = (request + 3) >> 2;
+    index = 0;
     while (s_Pool[index].state != POOL_END) {
         u_int size = s_Pool[index].words;
-        if (s_Pool[index].state == POOL_FREE && size >= words) {
-            if (size != words) {
-                u_int next = index + words + 1;
-                s_Pool[next].words = size - words - 1;
+        if (s_Pool[index].state == POOL_FREE && size >= request) {
+            if (request != size) {
+                u_int next = index + 1 + request;
+                s_Pool[next].words = size - request - 1;
                 s_Pool[next].state = POOL_FREE;
-                s_Pool[index].words = words;
+                s_Pool[index].words = request;
             }
             s_Pool[index].state = POOL_USED;
-            return &s_Pool[index + 1];
+            result = &s_Pool[index + 1];
+            break;
         }
-        index += size + 1;
+        index += 1 + size;
     }
-    return 0;
+    return result;
 }
 
 /* Release an extent and coalesce adjacent free blocks. */
 static void chaMemFree(void *ptr)
 {
-    u_int prev = 0, index = 0;
+    u_int prev, index;
     if (s_Pool[0].words == POOL_UNINITIALIZED || !ptr)
         return;
+    index = prev = 0;
     while (s_Pool[index].state != POOL_END) {
-        u_int next = index + s_Pool[index].words + 1;
+        u_int size = s_Pool[index].words + 1;
+        u_int next = index + size;
         if (ptr == &s_Pool[index + 1]) {
             if (s_Pool[next].state == POOL_FREE)
-                s_Pool[index].words += s_Pool[next].words + 1;
+                s_Pool[index].words = size + s_Pool[next].words;
             if (s_Pool[prev].state == POOL_FREE)
                 s_Pool[prev].words += s_Pool[index].words + 1;
             else
@@ -327,24 +339,28 @@ static void chaMemFree(void *ptr)
     }
 }
 
-/* Build a direct GIF packet for a zero-terminated 8-bit string. */
-u_int *sceDevFont(u_long128 *base, u_int x, u_int y, u_int attr, u_char *text, u_int context)
+/* Build a direct GIF packet for a zero-terminated 8-bit string.
+ * The fourth argument is unused. Its interpretation as an attribute is a guess. */
+u_int *sceDevFont(u_long128 *base, u_int start, u_int top, u_int attr, u_char *text, u_int context)
 {
     sceGifPacket packet;
-    u_int *direct, start = x;
+    u_int *direct;
+    u_int x = start, y = top;
     u_char ch;
+    u_long glyph;
     sceGifPkInit(&packet, base);
     sceGifPkCnt(&packet, 0, 0, 0);
     direct = packet.pCurrent - 1;
     while ((ch = *text++) != 0) {
         if (ch == '\n') {
             x = start;
-            y += 96;
+            y += FONT_CELL_HEIGHT;
         }
-        sceDevFontRefDirectImage(&packet, FONT_XYZ(x, y), 12, FONT_RGBA, sceFont8[ch], context);
-        x += 128;
+        glyph = sceFont8[ch];
+        sceDevFontRefDirectImage(&packet, FONT_XYZ(x, y), FONT_PIXEL_STEP, FONT_RGBA, glyph, context);
+        x += FONT_CELL_WIDTH;
     }
-    *direct = GIF_DIRECT | ((u_int)(packet.pCurrent - 1 - direct) >> 2);
+    *direct = GIF_DIRECT | ((u_int)(packet.pCurrent - (direct + 1)) >> 2);
     sceGifPkEnd(&packet, 0, 0, 0);
     return packet.pCurrent - 4;
 }

@@ -1,5 +1,20 @@
 #include "libmpeg.h"
 
+/* Filter order in the executable is blend, half-pel X, half-pel Y. */
+static RefFunc _rix[8] = {
+    _rix_000, _rix_001, _rix_010, _rix_011,
+    _rix_100, _rix_101, _rix_110, _rix_111
+};
+static RefFunc _ri0[8] = {
+    _ri0_000, _ri0_001, _ri0_010, _ri0_011,
+    _ri0_100, _ri0_101, _ri0_110, _ri0_111
+};
+
+/* Number of displayed fields indexed by the four display flags. */
+u_int _showCount[16] = {
+    2, 0, 2, 0, 2, 3, 2, 3, 0, 0, 0, 0, 2, 4, 0, 6
+};
+
 static void _doMC(int);
 static int _slice0(int, int);
 static int _skipMB0(Predictors, int *, FieldSelect, int *);
@@ -16,35 +31,41 @@ static void _getPtsDtsFlags(RefImage *, long *, long *, u_long *);
 static int _motionComp0(int address, int increment, int type, int motion,
                         Predictors pmv, FieldSelect field, int *dm)
 {
-    int x = address % _widthMB, y = address / _widthMB;
+    int y = address / _widthMB, x = address % _widthMB;
+    int px = x << 4, py = y << 4;
     int intra = type & MB_INTRA;
     if (intra) {
         WAIT_SPR();
         MB.predict = 0;
     } else {
         int i, count;
-        u_long (*tag)[2];
+        MpegDmaTag *tag;
         if (motion < MOTION_FIELD || motion > MOTION_DMV) {
             _Error1("Invalid modion type -- ignored(%d)", motion);
             _isError = 1;
             return 0;
         }
-        _getAllRefs(x << 4, y << 4, type, motion, pmv, field, dm);
+        _getAllRefs(px, py, type, motion, pmv, field, dm);
         WAIT_SPR();
-        tag = (u_long (*)[2])(PHYS(_sprtag) | UNCACHED);
+        tag = (MpegDmaTag *)(PHYS(_sprtag) | UNCACHED);
         count = MB.count;
         for (i = 0; i < count; i++) {
-            (*tag++)[0] = DMA_TAG(MB.left[i], DMA_REF, 2 * MB_QWC);
-            (*tag++)[0] = DMA_TAG(MB.right[i], i == count - 1 ? DMA_REFE : DMA_REF, 2 * MB_QWC);
+            int id = i == count - 1 ? DMA_REFE : DMA_REF;
+            tag[0].descriptor = DMA_TAG(MB.left[i], DMA_REF, 2 * MB_QWC);
+            tag[1].descriptor = DMA_TAG(MB.right[i], id, 2 * MB_QWC);
+            tag += 2;
         }
         __asm__("sync" : : : "memory");
         D9_SADR = (u_int)MB.scratch;
         D9_TADR = (u_int)_sprtag;
         D9_QWC = 0;
-        D9_CHCR = DMA_START | DMA_CHAIN | DMA_TO_DEVICE;
+        startDMA(&D9_CHCR, DMA_CHAIN | DMA_TO_DEVICE);
         MB.predict = 1;
     }
-    MB.fieldDct = increment == 1 && (type & MB_PATTERN);
+    if (increment == 1 && (type & MB_PATTERN))
+        MB.fieldDct = 1;
+    else
+        MB.fieldDct = 0;
     MB.intra = intra;
     if (_picture_structure == FRAME_PICTURE)
         MB.dest = _curFrame->data + x * _curFrame->heightMB + y;
@@ -58,7 +79,9 @@ static int _motionComp0(int address, int increment, int type, int motion,
 /* Select forward and backward predictions, including split and dual-prime fields. */
 void _getAllRefs(int x, int y, int type, int motion, Predictors pmv, FieldSelect field, int *dm)
 {
-    int derived[2][2], average = 0;
+    int average = 0;
+    int derived[2][2];
+    RefImage *refs[2][2];
     MB.count = 0;
     if ((type & MB_FORWARD) || _picture_coding_type == P_TYPE) {
         if (_picture_structure == FRAME_PICTURE) {
@@ -77,7 +100,6 @@ void _getAllRefs(int x, int y, int type, int motion, Predictors pmv, FieldSelect
                 _Error1("(a) invalid motion_type(%d)-0", motion);
             }
         } else {
-            RefImage *refs[2][2];
             int bottom = _picture_structure == BOTTOM_FIELD;
             int useBack;
             refs[0][0] = _forwTop;
@@ -92,7 +114,10 @@ void _getAllRefs(int x, int y, int type, int motion, Predictors pmv, FieldSelect
                 useBack = _picture_coding_type == P_TYPE && _isSecondField && bottom != field[1][0];
                 _getRef0(refs[useBack][field[1][0]], 0, 0, 8, 8, x, y, pmv[1][0][0], pmv[1][0][1], 0, 0);
             } else if (motion == MOTION_DMV) {
-                useBack = _isSecondField != 0;
+                if (_isSecondField)
+                    useBack = 1;
+                else
+                    useBack = 0;
                 _dualPrimeVector(derived, dm, pmv[0][0][0], pmv[0][0][1]);
                 _getRef0(refs[0][bottom], 0, 0, 0, 16, x, y, pmv[0][0][0], pmv[0][0][1], 0, 0);
                 _getRef0(refs[useBack][!bottom], 0, 0, 0, 16, x, y, derived[0][0], derived[0][1], 0, 1);
@@ -124,8 +149,17 @@ void _getAllRefs(int x, int y, int type, int motion, Predictors pmv, FieldSelect
 /* Split a prediction across the two vertically adjacent source macroblocks. */
 static __inline__ void splitRows(RefArgs *arg, int row, int height, int size, int stride, int half)
 {
-    if (row + (height << stride) + half > size) {
-        arg->cu = (size >> stride) - (row >> stride) - half;
+    if (half) {
+        /* Vertical half-pel prediction needs the next row as well. */
+        if (row + (height << stride) >= size) {
+            arg->cu = (size >> stride) - (row >> stride) - 1;
+            arg->cd = height - arg->cu;
+        } else {
+            arg->cu = height;
+            arg->cd = 0;
+        }
+    } else if (row + (height << stride) > size) {
+        arg->cu = (size >> stride) - (row >> stride);
         arg->cd = height - arg->cu;
     } else {
         arg->cu = height;
@@ -139,42 +173,51 @@ void _getRef0(RefImage *ref, int srcField, int dstField, int offset, int height,
 {
     int n = MB.count;
     RefArgs *luma = &MB.y[n], *chroma = &MB.uv[n];
+    u_char *out = _refBlockp;
     int fx = (dx >> 1) + x;
-    int fy = (stride ? (dy >> 1) * 2 : dy >> 1) + y + offset + srcField;
+    int fy = stride ? (dy >> 1) * 2 + y + (offset + srcField) :
+                      (dy >> 1) + y + (offset + srcField);
     int bx = fx >> 4, by = fy >> 4;
     int block = bx * ref->heightMB + by;
     int row = fy - by * 16;
-    int method = (average << 2) | ((dx & 1) << 1) | (dy & 1);
+    int method, halfX, halfY;
     int cx, cy;
-    u_char *base = MB.scratch + n * 4 * MB_BYTES;
-    u_char *out = _refBlockp;
+    u_char *base;
 
-    luma->c = out + (dstField + offset) * 32;
     luma->fx_int = fx - bx * 16;
-    splitRows(luma, row, height, 16, stride, dy & 1);
+    luma->c = out + (dstField + offset) * 32;
+    halfX = dx & 1;
+    halfY = dy & 1;
+    splitRows(luma, row, height, 16, stride, halfY);
+    base = MB.scratch + n * (4 * MB_BYTES);
     luma->sadd = 16 << stride;
     luma->left = base + row * 16;
-    luma->right = base + row * 16 + 2 * MB_BYTES;
+    luma->right = base + (row * 16 + 2 * MB_BYTES);
+    method = (average << 2) | (halfX << 1) | halfY;
+
     dx /= 2;
     dy /= 2;
     offset >>= 1;
     height >>= 1;
     fx = (dx >> 1) + (x >> 1);
-    fy = (stride ? (dy >> 1) * 2 : dy >> 1) + (y >> 1) + offset + srcField;
+    fy = stride ? (dy >> 1) * 2 + (y >> 1) + (offset + srcField) :
+                  (dy >> 1) + (y >> 1) + (offset + srcField);
     cx = fx >> 3;
     cy = fy >> 3;
     row = fy - cy * 8;
-    chroma->c = out + 512 + (dstField + offset) * 16;
     chroma->fx_int = fx - cx * 8;
-    splitRows(chroma, row, height, 8, stride, dy & 1);
+    chroma->c = out + 512 + (dstField + offset) * 16;
+    halfX = dx & 1;
+    halfY = dy & 1;
+    splitRows(chroma, row, height, 8, stride, halfY);
     chroma->sadd = 8 << stride;
-    base += ((cx - bx) * 2 + cy - by) * MB_BYTES;
+    base += ((cx - bx) * 2 + (cy - by)) * MB_BYTES;
     chroma->left = base + 256 + row * 8;
-    chroma->right = base + 256 + row * 8 + 2 * MB_BYTES;
+    chroma->right = base + (256 + row * 8 + 2 * MB_BYTES);
     MB.left[n] = ref->data + block;
-    MB.right[n] = ref->data + block + ref->heightMB;
     MB.luma[n] = _rix[method];
-    MB.chroma[n] = _ri0[(average << 2) | ((dx & 1) << 1) | (dy & 1)];
+    MB.right[n] = ref->data + (block + ref->heightMB);
+    MB.chroma[n] = _ri0[(average << 2) | (halfX << 1) | halfY];
     MB.count++;
 }
 
@@ -182,21 +225,20 @@ void _getRef0(RefImage *ref, int srcField, int dstField, int offset, int height,
 static void _doMC(int index)
 {
     int i;
-    MBWork *work = &_mbcont.work[index];
-    if (work->predict) {
-        for (i = 0; i < work->count; i++) {
-            work->luma[i](&work->y[i]);
-            work->chroma[i](&work->uv[i]);
+    if (_mbcont.work[index].predict) {
+        for (i = 0; i < _mbcont.work[index].count; i++) {
+            _mbcont.work[index].luma[i](&_mbcont.work[index].y[i]);
+            _mbcont.work[index].chroma[i](&_mbcont.work[index].uv[i]);
         }
     }
-    if (work->intra && work->skip)
+    if (_mbcont.work[index].intra && _mbcont.work[index].skip)
         _Error("intra && skip MB");
-    if (work->intra)
-        _copyRefImage(work->dest, work->decoded);
-    else if (work->skip)
-        _copyRefImage(work->dest, _refBlockp);
+    if (_mbcont.work[index].intra)
+        _copyRefImage(_mbcont.work[index].dest, _mbcont.work[index].decoded);
+    else if (_mbcont.work[index].skip)
+        _copyRefImage(_mbcont.work[index].dest, _refBlockp);
     else
-        _copyAddRefImage(work->dest, _refBlockp, work->decoded);
+        _copyAddRefImage(_mbcont.work[index].dest, _refBlockp, _mbcont.work[index].decoded);
 }
 
 /* Handwritten R5900 MMI routines in mpc.c. $4 points to RefArgs.
@@ -411,14 +453,14 @@ __asm__(
  * protect the abort path if the IPU reports a decoding error. */
 int _waitBdecOut(void)
 {
+    sceMpegCbData request;
     int ok = 1, bit;
     long top;
     _waitIpuIdle();
     while (D3_QWC && !(IPU_CTRL & IPU_ECD)) {
         if (!D4_QWC && !(D4_CHCR & DMA_START)) {
-            sceMpegCbData cb;
-            cb.type = sceMpegCbNodata;
-            _dispatchMpegCallback(_theSceMpeg, &cb);
+            request.type = sceMpegCbNodata;
+            _dispatchMpegCallback(_theSceMpeg, &request);
         }
     }
     top = IPU_TOP;
@@ -433,11 +475,7 @@ int _waitBdecOut(void)
         IPU_CTRL = IPU_RESET;
         cb.type = sceMpegCbRestartDMA;
         _dispatchMpegCallback(_theSceMpeg, &cb);
-        DI();
-        D_ENABLEW = D_ENABLER | DMA_SUSPEND;
-        D3_CHCR = 0;
-        D_ENABLEW = D_ENABLER & ~DMA_SUSPEND;
-        EI();
+        setChannelControl(&D3_CHCR, 0);
         D3_QWC = 0;
         ok = 0;
     }
@@ -481,33 +519,35 @@ void _dualPrimeVector(int derived[2][2], int *dm, int x, int y)
 /* Accumulate address escapes and discard macroblock stuffing. */
 int _mbAddressIncrement(void)
 {
-    int total = 0, more;
+    int increment = 0, again;
     do {
-        int code = _ipuVdec(MBAI_TABLE);
+        u_int code = _ipuVdec(MBAI_TABLE);
         switch (code) {
-        case 0:
-            if (_peepBit(11) == 15 && _isMpeg2) {
-                _flushBuf(11);
-                more = 1;
-            } else {
-                _Error1("Invalid macroblock_address_increment code(0x%08x)", code);
-                _isError = 1;
-                return 1;
-            }
-            break;
-        case MB_STUFFING:
-            more = 1;
-            break;
         case MB_ESCAPE:
-            total += 33;
-            more = 1;
+            again = 1;
+            increment += 33;
+            break;
+        case 0: {
+            u_int next = _peepBit(11);
+            if (_isMpeg2 && next == 15) {
+                _flushBuf(11);
+                again = 1;
+                break;
+            }
+            _Error1("Invalid macroblock_address_increment code(0x%08x)", code);
+            _isError = 1;
+            return 1;
+        }
+        case MB_STUFFING:
+            again = 1;
             break;
         default:
-            total += code;
-            more = 0;
+            increment += code;
+            again = 0;
+            break;
         }
-    } while (more);
-    return total;
+    } while (again);
+    return increment;
 }
 
 /* Decode slices until the picture ends and finish the delayed macroblock. */
@@ -517,7 +557,7 @@ int _pictureData0(int frame)
     int result;
     if (_picture_structure != FRAME_PICTURE)
         blocks >>= 1;
-    _mbcont.index = _mbcont.pending = 0;
+    _mbcont.pending = _mbcont.index = 0;
     do {
         result = _slice0(frame, blocks);
     } while (result == SLICE_RETRY || result == SLICE_NEXT);
@@ -570,7 +610,9 @@ static int _slice0(int frame, int blocks)
     if (result)
         return result;
     _isError = 0;
-    while (address < blocks) {
+    for (;;) {
+        if (address >= blocks)
+            return SLICE_DONE;
         MB.skip = 0;
         if (!_waitBdecOut())
             return SLICE_ERROR;
@@ -604,11 +646,10 @@ static int _slice0(int frame, int blocks)
         }
         if (address)
             _doMC(_mbcont.index ^ 1);
+        _mbcont.index ^= 1;
         address++;
         increment--;
-        _mbcont.index ^= 1;
     }
-    return SLICE_DONE;
 }
 
 /* Set up motion prediction for a skipped macroblock. */
@@ -618,8 +659,7 @@ static int _skipMB0(Predictors pmv, int *motion, FieldSelect field, int *type)
     _sp_dcr = 1;
     MB.skip = 1;
     if (_picture_coding_type == P_TYPE) {
-        pmv[0][0][0] = pmv[0][0][1] = 0;
-        pmv[1][0][0] = pmv[1][0][1] = 0;
+        pmv[0][0][0] = pmv[0][0][1] = pmv[1][0][0] = pmv[1][0][1] = 0;
     }
     if (_picture_structure == FRAME_PICTURE)
         *motion = MOTION_FRAME;
@@ -639,7 +679,7 @@ static int _skipMB0(Predictors pmv, int *motion, FieldSelect field, int *type)
 static int _decMB0(int *type, int *motion, int *dct, Predictors pmv, FieldSelect field, int *dm)
 {
     int count, format, dual, scale;
-    IPU_CTRL = (IPU_CTRL & ~(7 << 24)) | (_picture_coding_type << 24);
+    IPU_CTRL = (IPU_CTRL & ~(7 << IPU_CTRL_PCT)) | (_picture_coding_type << IPU_CTRL_PCT);
     *type = _ipuVdec(MBTYPE_TABLE);
     if (!*type) {
         _Error("Invalid macroblock_type code: 0");
@@ -690,12 +730,13 @@ static int _decMB0(int *type, int *motion, int *dct, Predictors pmv, FieldSelect
     if ((*type & MB_INTRA) && _concealment_motion_vectors)
         _flushBuf(1);
     if (*type & (MB_INTRA | MB_PATTERN)) {
-        D3_MADR = PHYS(MB.decoded) | 0x80000000;
+        D3_MADR = PHYS(MB.decoded) | DMA_SCRATCHPAD;
         D3_QWC = sizeof(sceIpuRAW16) / 16;
-        D3_CHCR = DMA_START;
+        startDMA(&D3_CHCR, DMA_FROM_DEVICE);
         _waitIpuIdle();
-        _sendIpuCommand(IPU_BDEC | ((*type & MB_INTRA) << 27) | (_sp_dcr << 26) |
-                        (*dct << 25) | (_qscqsc << 16));
+        _sendIpuCommand(IPU_BDEC | ((*type & MB_INTRA) << IPU_BDEC_MBI) |
+                        (_sp_dcr << IPU_BDEC_DCR) | (*dct << IPU_BDEC_DT) |
+                        (_qscqsc << IPU_BDEC_QSC));
     } else {
         MB.skip = 1;
     }
@@ -743,7 +784,7 @@ void _motionVectors(Predictors pmv, int *dm, FieldSelect field, int direction, i
 {
     if (count == 1) {
         if (!format && !dual)
-            field[0][direction] = field[1][direction] = _nextBit(1);
+            field[1][direction] = field[0][direction] = _nextBit(1);
         _motionVector(pmv[0][direction], dm, hbits, vbits, dual, scale, 0);
         pmv[1][direction][0] = pmv[0][direction][0];
         pmv[1][direction][1] = pmv[0][direction][1];
@@ -778,15 +819,15 @@ void _motionVector(int *pmv, int *dm, int hbits, int vbits, int dual, int scale,
 /* The IPU commands that invalidate the bit cache, indexed by command nibble. */
 static int _isDirty[10] = { 1, 1, 0, 0, 0, 1, 1, 1, 1, 1 };
 
-/* Submit an IPU command and update the state of the software bit cache. */
-void _sendIpuCommand(u_int command)
+/* Submit a command through the IPU port and invalidate lookahead as needed. */
+static __inline__ void submitCommand(u_int command)
 {
     IPU_CMD = command;
-    _isTop32dirty = _isDirty[command >> 28];
+    _isTop32dirty = _isDirty[command >> IPU_CMD_SHIFT];
 }
 
 /* Poll the control register until completion or a decode error. */
-void _waitIpuIdle(void)
+static __inline__ void waitCommand(void)
 {
     int count = 0;
     while ((IPU_CTRL & (IPU_BUSY | IPU_ECD)) == IPU_BUSY) {
@@ -795,6 +836,18 @@ void _waitIpuIdle(void)
             count = 0;
         }
     }
+}
+
+/* External entry points for the same operations in the header readers. */
+void _sendIpuCommand(u_int command)
+{
+    submitCommand(command);
+}
+
+/* Wait for the IPU to finish its current command. */
+void _waitIpuIdle(void)
+{
+    waitCommand();
 }
 
 /* Wait on the 64-bit command register and return its result. */
@@ -816,8 +869,10 @@ int _ipuVdec(int table)
 {
     int count = 0, bit;
     long result, top;
-    _waitIpuIdle();
-    _sendIpuCommand(IPU_VDEC | (table << 26));
+    int command = IPU_VDEC | (table << IPU_VDEC_TABLE_SHIFT);
+    waitCommand();
+    IPU_CMD = command;
+    _isTop32dirty = _isDirty[command >> IPU_CMD_SHIFT];
     while ((result = IPU_CMD64) < 0) {
         if (count++ > MPEG_TIMEOUT) {
             count = 0;
@@ -829,15 +884,15 @@ int _ipuVdec(int table)
     _top32 = top;
     _top32len = top < 0 ? (-bit & 31) : 32;
     _isError = (int)result == 0;
-    return (short)(result & 0xffff);
+    return (short)result;
 }
 
 /* Peek at the next bits without advancing the hardware bit pointer. */
 u_int _peepBit(int bits)
 {
     if (_isTop32dirty || _top32len < bits) {
-        _waitIpuIdle();
-        _sendIpuCommand(IPU_FDEC);
+        waitCommand();
+        submitCommand(IPU_FDEC);
         _top32 = _waitIpuIdle64();
         _top32len = 32;
     }
@@ -847,8 +902,8 @@ u_int _peepBit(int bits)
 /* Discard bits and refill the lookahead word. */
 void _flushBuf(int bits)
 {
-    _waitIpuIdle();
-    _sendIpuCommand(IPU_FDEC | bits);
+    waitCommand();
+    submitCommand(IPU_FDEC | bits);
     _top32 = _waitIpuIdle64();
     _top32len = 32;
 }
@@ -857,16 +912,15 @@ void _flushBuf(int bits)
 u_int _nextBit(int bits)
 {
     u_int result;
-    _waitIpuIdle();
+    waitCommand();
     if (_isTop32dirty || _top32len < bits) {
-        _sendIpuCommand(IPU_FDEC);
+        submitCommand(IPU_FDEC);
         _top32 = _waitIpuIdle64();
-        _top32len = 32;
     }
     result = _top32 >> (32 - bits);
-    _sendIpuCommand(IPU_FDEC | bits);
-    _top32 = _waitIpuIdle64();
     _top32len = 32;
+    submitCommand(IPU_FDEC | bits);
+    _top32 = _waitIpuIdle64();
     return result;
 }
 
@@ -912,7 +966,7 @@ int _nextHeader(void)
         case PICTURE_START:
             _pictureHeader();
             cb.type = sceMpegCbTimeStamp;
-            cb.ts.pts = cb.ts.dts = -1;
+            cb.ts.dts = cb.ts.pts = -1;
             _dispatchMpegCallback(_theSceMpeg, &cb);
             _headerPts = cb.ts.pts;
             _headerDts = cb.ts.dts;
@@ -957,13 +1011,13 @@ void _extensionAndUserData(void)
         if (code == EXTENSION_START) {
             _flushBuf(32);
             id = _nextBit(4);
-            if (id > 10)
-                id = 0;
+            id = id <= 10 ? id : 0;
             ext_func[id]();
+            _nextStartCode();
         } else {
             _flushBuf(32);
+            _nextStartCode();
         }
-        _nextStartCode();
     }
 }
 
@@ -978,7 +1032,7 @@ void _pictureCodingExtension(void)
     _f_code[1][0] = _nextBit(4);
     _f_code[1][1] = _nextBit(4);
     _intra_dc_precision = _nextBit(2);
-    SET_CTRL(_intra_dc_precision, 3, 16);
+    SET_CTRL(_intra_dc_precision, 3, IPU_CTRL_IDP);
     _picture_structure = _nextBit(2);
     if (!sys->firstStructure)
         sys->firstStructure = _picture_structure;
@@ -986,11 +1040,11 @@ void _pictureCodingExtension(void)
     _frame_pred_frame_dct = _nextBit(1);
     _concealment_motion_vectors = _nextBit(1);
     _q_scale_type = _nextBit(1);
-    SET_CTRL(_q_scale_type, 1, 22);
+    SET_CTRL(_q_scale_type, 1, IPU_CTRL_QST);
     _intra_vlc_format = _nextBit(1);
-    SET_CTRL(_intra_vlc_format, 1, 21);
+    SET_CTRL(_intra_vlc_format, 1, IPU_CTRL_IVF);
     _alternate_scan = _nextBit(1);
-    SET_CTRL(_alternate_scan, 1, 20);
+    SET_CTRL(_alternate_scan, 1, IPU_CTRL_AS);
     _repeat_first_field = _nextBit(1);
     _chroma_420_type = _nextBit(1);
     _progressive_frame = _nextBit(1);
@@ -1030,8 +1084,7 @@ static void _updateTempTackData(void)
     _trFrameNumber = _tmpRefBase + _temporal_reference;
     if (tempRefWrap && _temporal_reference <= tempRefOld)
         _trFrameNumber += TR_MODULUS;
-    if (_trFrameNumberA < _trFrameNumber)
-        _trFrameNumberA = _trFrameNumber;
+    _trFrameNumberA = _trFrameNumberA < _trFrameNumber ? _trFrameNumber : _trFrameNumberA;
 }
 
 /* Start a new group of pictures and decode its time code. */
@@ -1119,9 +1172,9 @@ int _decPicture(int frame)
         _isSecondField = 0;
     }
     switch (_picture_structure) {
+    case FRAME_PICTURE: ref = _curFrame; break;
     case TOP_FIELD: ref = _curTop; break;
     case BOTTOM_FIELD: ref = _curBot; break;
-    case FRAME_PICTURE: ref = _curFrame; break;
     default:
         ref = _curFrame;
         _Error("unknown picture sutructure");
@@ -1138,30 +1191,30 @@ void _outputFrame(int frame, int display)
     MpegSystem *sys = MPEG_SYS(_theSceMpeg);
     if (display) {
         if (_picture_structure == FRAME_PICTURE) {
-            if (_picture_coding_type == B_TYPE)
-                _dispRefImage(_zFrame, frame - 1);
-            else
-                _dispRefImage(_forwFrame, frame - 1);
+            _dispRefImage(_picture_coding_type == B_TYPE ? _zFrame : _forwFrame, frame - 1);
         } else {
-            if (_picture_coding_type == B_TYPE)
-                _dispRefImageField(_zTop, _zBot, frame - 1);
-            else
-                _dispRefImageField(_forwTop, _forwBot, frame - 1);
+            RefImage *top, *bottom;
+            if (_picture_coding_type == B_TYPE) {
+                top = _zTop;
+                bottom = _zBot;
+            } else {
+                top = _forwTop;
+                bottom = _forwBot;
+            }
+            _dispRefImageField(top, bottom, frame - 1);
         }
     }
     if (sys->pending == 1)
         sys->pending = 2;
 }
 
-#define SWAP_REF(a,b) do { RefImage *old = (b); (b) = (a); (a) = old; } while (0)
-
 /* Rotate reference pictures, check prediction availability and save display metadata. */
 int _updateRefImage(int second)
 {
     MpegSystem *sys = MPEG_SYS(_theSceMpeg);
-    int needed = _picture_structure == FRAME_PICTURE ? 2 : 4;
     RefImage *ref = 0;
     int ok = 0;
+    int needed = _picture_structure == FRAME_PICTURE ? 2 : 4;
     if (_picture_coding_type == B_TYPE) {
         _curFrame = _zFrame;
         _curTop = _zTop;
@@ -1179,42 +1232,53 @@ int _updateRefImage(int second)
         sys->discontinuity = 0;
         _broken_link = 0;
         if (_picture_structure == FRAME_PICTURE) {
-            ok = (_forwFrame->valid == 1 || _closed_gop) && _backFrame->valid == 1;
+            if ((_forwFrame->valid == 1 || _closed_gop) && _backFrame->valid == 1)
+                ok = 1;
         } else {
-            ok = ((_forwTop->valid == 1 && _forwBot->valid == 1) || _closed_gop) &&
-                 _backTop->valid == 1 && _backBot->valid == 1;
+            if (((_forwTop->valid == 1 && _forwBot->valid == 1) || _closed_gop) &&
+                _backTop->valid == 1 && _backBot->valid == 1)
+                ok = 1;
         }
     } else {
         if (!second) {
-            SWAP_REF(_forwFrame, _backFrame);
-            SWAP_REF(_forwTop, _backTop);
-            SWAP_REF(_forwBot, _backBot);
+            RefImage *temp;
+            temp = _forwFrame;
+            _forwFrame = _backFrame;
+            _backFrame = temp;
+            temp = _forwTop;
+            _forwTop = _backTop;
+            _backTop = temp;
+            temp = _forwBot;
+            _forwBot = _backBot;
+            _backBot = temp;
         }
         _curFrame = _backFrame;
         _curTop = _backTop;
         _curBot = _backBot;
         if (_picture_structure == FRAME_PICTURE) {
-            ok = _picture_coding_type != P_TYPE || _forwFrame->valid == 1;
+            if (_picture_coding_type != P_TYPE || _forwFrame->valid == 1)
+                ok = 1;
         } else {
             RefImage *other = _picture_structure == TOP_FIELD ? _curBot : _curTop;
-            ok = _picture_coding_type != P_TYPE || (second && other->valid == 1) ||
-                 (_forwTop->valid == 1 && _forwBot->valid == 1);
+            if (_picture_coding_type != P_TYPE || (second && other->valid == 1) ||
+                (_forwTop->valid == 1 && _forwBot->valid == 1))
+                ok = 1;
         }
     }
     switch (_picture_structure) {
+    case FRAME_PICTURE: ref = _curFrame; break;
     case TOP_FIELD: ref = _curTop; break;
     case BOTTOM_FIELD: ref = _curBot; break;
-    case FRAME_PICTURE: ref = _curFrame; break;
     }
+    ref->valid = 0;
+    ref->pts = _headerPts;
+    ref->dts = _headerDts;
     ref->type = _picture_coding_type;
     ref->structure = _picture_structure;
     ref->progressiveSeq = _progressive_sequence;
     ref->progressiveFrame = _progressive_frame;
     ref->topFirst = _top_field_first;
     ref->repeat = _repeat_first_field;
-    ref->valid = 0;
-    ref->pts = _headerPts;
-    ref->dts = _headerDts;
     ref->centerX[0] = _frame_center_horizontal_offset[0];
     ref->centerX[1] = _frame_center_horizontal_offset[1];
     ref->centerX[2] = _frame_center_horizontal_offset[2];
@@ -1251,26 +1315,27 @@ void _cpr8(RefImage *ref)
     int passes, bytes, stride, qwc, pass, col;
     if (_picture_structure == FRAME_PICTURE || !sys->outHeight) {
         bytes = ref->heightMB * MB_BYTES;
+        qwc = bytes >> 4;
         stride = sys->outHeight ? (sys->outHeight >> 4) * MB_BYTES : bytes;
         passes = 1;
     } else {
         bytes = (ref->heightMB >> 1) * MB_BYTES;
+        qwc = bytes >> 4;
         stride = (sys->outHeight >> 4) * (MB_BYTES / 2);
         passes = 2;
     }
-    qwc = bytes >> 4;
     for (pass = 0; pass < passes; pass++) {
         u_int dst = base;
         for (col = 0; col < ref->widthMB; col++) {
             D9_SADR = 0;
             D9_MADR = src;
             D9_QWC = qwc;
-            D9_CHCR = DMA_START | DMA_TO_DEVICE;
+            startDMA(&D9_CHCR, DMA_TO_DEVICE);
             WAIT_WHILE(D9_CHCR & DMA_START);
             D8_SADR = 0;
             D8_MADR = dst;
             D8_QWC = qwc;
-            D8_CHCR = DMA_START;
+            startDMA(&D8_CHCR, DMA_FROM_DEVICE);
             WAIT_WHILE(D8_CHCR & DMA_START);
             WAIT_WHILE(D8_QWC);
             src += bytes;
@@ -1285,8 +1350,8 @@ static void _markOutput(void)
 {
     MpegSystem *sys = MPEG_SYS(_theSceMpeg);
     if (sys->outputState != 2) {
-        sys->outputState = 2;
         sys->firstOutput = _totalFrames;
+        sys->outputState = 2;
     }
     _isOutputPicture = 1;
 }
@@ -1298,7 +1363,8 @@ static void _getPtsDtsFlags(RefImage *ref, long *pts, long *dts, u_long *flags)
     if (sys->interpolate && ref->pts < 0 && sys->prevPts >= 0) {
         int fields = sys->fields;
         int carry = (fields & 1) * (sys->framePeriod & 1) * (sys->halfTicks & 1);
-        *pts = sys->prevPts + ((int)(sys->framePeriod * fields) >> 1) + carry;
+        int delta = (sys->framePeriod * fields) >> 1;
+        *pts = sys->prevPts + (delta + carry);
         if ((fields & 1) * (sys->framePeriod & 1))
             sys->halfTicks++;
     } else {
@@ -1310,18 +1376,20 @@ static void _getPtsDtsFlags(RefImage *ref, long *pts, long *dts, u_long *flags)
         sys->pendingPts = -1;
     }
     *dts = ref->dts;
-    *flags = ref->type | ((u_long)ref->structure << 3) | ((u_long)ref->repeat << 5) |
-             ((u_long)ref->topFirst << 6) | ((u_long)ref->progressiveFrame << 7) |
-             ((u_long)ref->progressiveSeq << 8);
+    *flags = ((u_long)ref->progressiveSeq << 8) | ((u_long)ref->progressiveFrame << 7) |
+             ((u_long)ref->topFirst << 6) | ((u_long)ref->repeat << 5) |
+             ((u_long)ref->structure << 3) | ref->type;
 }
 
 /* Transfer frame timing and display coordinates, then deliver the picture. */
 void _dispRefImage(RefImage *ref, int frame)
 {
     MpegSystem *sys = MPEG_SYS(_theSceMpeg);
+    u_int displayMode;
     _getPtsDtsFlags(ref, &_theSceMpeg->pts, &_theSceMpeg->dts, &_theSceMpeg->flags);
     sys->prevPts = _theSceMpeg->pts;
-    sys->fields = _showCount[(_theSceMpeg->flags >> 5) & 15];
+    displayMode = _theSceMpeg->flags >> 5;
+    sys->fields = _showCount[displayMode & 15];
     sys->displayWidth = ref->displayWidth;
     sys->displayHeight = ref->displayHeight;
     sys->centerX[0] = ref->centerX[0];
