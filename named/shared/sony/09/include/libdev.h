@@ -1,6 +1,6 @@
 #include "libpkt.h"
 
-/* Console, font and allocator types and field names ours, inferred from
+/* Console, font and allocator types and fields are our guesses from
  * sceDevConsOpen, sceDevFontDefault and the pool traversal. */
 typedef struct {
     u_int x, y, advance, height, lineStep, context;
