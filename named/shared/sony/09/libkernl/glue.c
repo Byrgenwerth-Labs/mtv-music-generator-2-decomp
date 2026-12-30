@@ -3,7 +3,7 @@
 #define ENOMEM 12
 #define MEMORY_SIZE (2 * 1024 * 1024)
 
-/* Wait for the next vertical blank and acknowledge the interrupt. */
+/* Acknowledge pending VBlank, wait for a new one, then clear the request. */
 void VSync(void)
 {
     INTC_STAT = INTC_VBLANK_S;
@@ -12,7 +12,7 @@ void VSync(void)
     INTC_STAT = INTC_VBLANK_S;
 }
 
-/* Also accept a kernel notification and return the saved counter. */
+/* Poll INTC or accept a kernel notification and return the saved counter. */
 u_long VSync2(void)
 {
     int flag;
